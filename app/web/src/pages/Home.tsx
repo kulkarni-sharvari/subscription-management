@@ -5,7 +5,7 @@ import {
   cycleDateLabel,
   formatMoney,
   listSubscriptions,
-  PAYMENT_METHOD_LABEL,
+  methodLabel,
   PERIOD_LABEL,
   STATUSES,
   type Subscription,
@@ -180,7 +180,7 @@ export default function Home() {
                 </div>
                 <div>
                   <p>{dateLine(sub)}</p>
-                  <p className="muted">{PAYMENT_METHOD_LABEL[sub.paymentMethod.type]}</p>
+                  <p className="muted">{methodLabel(sub.paymentMethod)}</p>
                 </div>
                 {sub.status === 'active-unknown' ? (
                   <span className="badge-warning">Needs action</span>

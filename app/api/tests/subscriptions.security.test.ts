@@ -68,7 +68,7 @@ describe.skipIf(!local)("Story 2: payment methods and subscriptions through the 
         it("creates one and returns the documented shape, with no user id", async () => {
             const res = await post("/payment-methods", alice, { type: "apple_pay" });
             expect(res.status).toBe(201);
-            expect(Object.keys(res.body).sort()).toEqual(["createdAt", "id", "isActive", "type"]);
+            expect(Object.keys(res.body).sort()).toEqual(["createdAt", "id", "inUse", "isActive", "nickname", "type"]);
             expect(res.body).toMatchObject({ type: "apple_pay", isActive: true });
         });
 

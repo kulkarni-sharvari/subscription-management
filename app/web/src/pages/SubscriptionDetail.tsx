@@ -11,7 +11,7 @@ import {
   isValidIsoDate,
   listPaymentMethods,
   localToday,
-  PAYMENT_METHOD_LABEL,
+  methodLabel,
   PERIOD_LABEL,
   previewDueDate,
   cancelSubscription,
@@ -158,8 +158,8 @@ function RenewForm({ sub, missedDates, onDone, onCancel }: { sub: Detail; missed
       <SelectField label="Payment method" value={values.paymentMethodId} error={errors.paymentMethodId} onChange={(e) => set('paymentMethodId', e.target.value)}>
         {choices.map((m) => (
           <option key={m.id} value={m.id}>
-            {PAYMENT_METHOD_LABEL[m.type]}
-            {m.id === sub.paymentMethod.id ? ' (current)' : ''}
+            {methodLabel(m)}
+            {m.id === sub.paymentMethod.id ? (m.isActive ? ' (current)' : ' (current, removed)') : ''}
           </option>
         ))}
       </SelectField>
@@ -338,8 +338,8 @@ function ReactivateForm({ sub, info, onDone, onCancel }: { sub: Detail; info: Ex
       <SelectField label="Payment method" value={values.paymentMethodId} error={errors.paymentMethodId} onChange={(e) => set('paymentMethodId', e.target.value)}>
         {choices.map((m) => (
           <option key={m.id} value={m.id}>
-            {PAYMENT_METHOD_LABEL[m.type]}
-            {m.id === sub.paymentMethod.id ? ' (current)' : ''}
+            {methodLabel(m)}
+            {m.id === sub.paymentMethod.id ? (m.isActive ? ' (current)' : ' (current, removed)') : ''}
           </option>
         ))}
       </SelectField>
@@ -424,7 +424,8 @@ function useMethodChoices(sub: Detail): PaymentMethod[] {
   const [methods, setMethods] = useState<PaymentMethod[] | null>(null)
   useEffect(() => {
     let cancelled = false
-    listPaymentMethods()
+    // All of them, removed ones too: the current one is shown even if it was removed since.
+    listPaymentMethods(false)
       .then((list) => !cancelled && setMethods(list))
       .catch(() => !cancelled && setMethods([]))
     return () => {
@@ -432,7 +433,7 @@ function useMethodChoices(sub: Detail): PaymentMethod[] {
     }
   }, [])
   const choices = (methods ?? []).filter((m) => m.isActive || m.id === sub.paymentMethod.id)
-  if (!choices.some((m) => m.id === sub.paymentMethod.id)) choices.unshift({ id: sub.paymentMethod.id, type: sub.paymentMethod.type, isActive: true, createdAt: '' })
+  if (!choices.some((m) => m.id === sub.paymentMethod.id)) choices.unshift({ ...sub.paymentMethod, isActive: true, createdAt: '', inUse: 0 })
   return choices
 }
 
@@ -523,8 +524,8 @@ function EditForm({ sub, onSaved, onDiscard, onReload }: { sub: Detail; onSaved:
       <SelectField label="Payment method" value={values.paymentMethodId} error={errors.paymentMethodId} onChange={(e) => set('paymentMethodId', e.target.value)}>
         {choices.map((m) => (
           <option key={m.id} value={m.id}>
-            {PAYMENT_METHOD_LABEL[m.type]}
-            {m.id === sub.paymentMethod.id ? ' (current)' : ''}
+            {methodLabel(m)}
+            {m.id === sub.paymentMethod.id ? (m.isActive ? ' (current)' : ' (current, removed)') : ''}
           </option>
         ))}
       </SelectField>
@@ -693,7 +694,7 @@ export default function SubscriptionDetail() {
             <dd>{current.subscription.startDate}</dd>
             <CycleDate sub={current.subscription} />
             <dt>Payment method</dt>
-            <dd>{PAYMENT_METHOD_LABEL[current.subscription.paymentMethod.type]}</dd>
+            <dd>{methodLabel(current.subscription.paymentMethod)}</dd>
             {current.subscription.cancelledOn && (
               <>
                 <dt>Cancelled on</dt>

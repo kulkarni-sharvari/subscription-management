@@ -39,7 +39,7 @@ export interface SubscriptionListItem {
     subscriptionType: SubscriptionType;
     status: SubscriptionStatus;
     autoRenews: boolean;
-    paymentMethod: { id: string; type: PaymentMethodType };
+    paymentMethod: { id: string; type: PaymentMethodType; nickname: string | null };
     currentCycle: { dueDate: string; status: "paid" | "due" } | null;
 }
 
@@ -174,7 +174,7 @@ const SORT: Record<SubscriptionStatus, Sort> = {
 };
 
 const LIST_COLUMNS = `s.id, s.name, s.category, s.price, s.billing_period, s.subscription_type,
-       s.status, s.auto_renews, p.id AS pm_id, p.type AS pm_type, c.due_date, c.status AS cycle_status`;
+       s.status, s.auto_renews, p.id AS pm_id, p.type AS pm_type, p.nickname AS pm_nickname, c.due_date, c.status AS cycle_status`;
 // "Current cycle" is the newest billing row. The payment method join also matches user_id, so a row can never show another user's method.
 const FROM_SUBSCRIPTIONS = `FROM subscriptions s
        JOIN payment_methods p ON p.id = s.payment_method_id AND p.user_id = s.user_id
@@ -195,7 +195,7 @@ function toListItem(row: any): SubscriptionListItem {
         subscriptionType: row.subscription_type,
         status: row.status,
         autoRenews: row.auto_renews,
-        paymentMethod: { id: row.pm_id, type: row.pm_type },
+        paymentMethod: { id: row.pm_id, type: row.pm_type, nickname: row.pm_nickname },
         currentCycle: row.due_date ? { dueDate: row.due_date, status: row.cycle_status } : null,
     };
 }
@@ -214,7 +214,7 @@ export function createSubscriptionRepository(pool: pg.Pool) {
                 // The payment method must be the caller's own and still active. A missing one and
                 // someone else's give the same answer, so ids of other users cannot be probed (SEC-031).
                 const method = await client.query(
-                    "SELECT id, type FROM payment_methods WHERE id = $1 AND user_id = $2 AND is_active",
+                    "SELECT id, type, nickname FROM payment_methods WHERE id = $1 AND user_id = $2 AND is_active",
                     [input.paymentMethodId, userId],
                 );
                 if (method.rowCount !== 1) {
@@ -252,7 +252,7 @@ export function createSubscriptionRepository(pool: pg.Pool) {
                     subscriptionType: input.subscriptionType,
                     status: created.status,
                     autoRenews: input.autoRenews,
-                    paymentMethod: { id: method.rows[0].id, type: method.rows[0].type },
+                    paymentMethod: { id: method.rows[0].id, type: method.rows[0].type, nickname: method.rows[0].nickname },
                     currentCycle: { dueDate: cycle.dueDate, status: "paid" },
                     renewalLink: input.renewalLink,
                     cancellationLink: input.cancellationLink,
@@ -565,6 +565,7 @@ export interface ReminderCandidate {
     billingPeriod: BillingPeriod;
     renewalLink: string | null;
     paymentMethodType: PaymentMethodType;
+    paymentMethodNickname: string | null;
     dueDate: string;
     // "active": renews on dueDate. "active-unknown": dueDate passed with nothing recorded (Story 5).
     status: "active" | "active-unknown";
@@ -580,7 +581,7 @@ export async function findReminderCandidatesForAllUsers(
 ): Promise<ReminderCandidate[]> {
     const { rows } = await db.query(
         `SELECT p.id AS user_id, p.email, p.time_zone, s.id, s.name, s.price, s.billing_period, s.status,
-                s.renewal_link, pm.type AS pm_type, c.due_date
+                s.renewal_link, pm.type AS pm_type, pm.nickname AS pm_nickname, c.due_date
            FROM subscriptions s
            JOIN profiles p ON p.id = s.user_id
            JOIN payment_methods pm ON pm.id = s.payment_method_id AND pm.user_id = s.user_id
@@ -605,6 +606,7 @@ export async function findReminderCandidatesForAllUsers(
         billingPeriod: row.billing_period,
         renewalLink: row.renewal_link,
         paymentMethodType: row.pm_type,
+        paymentMethodNickname: row.pm_nickname,
         dueDate: row.due_date,
         status: row.status,
     }));

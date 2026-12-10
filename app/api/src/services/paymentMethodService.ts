@@ -2,8 +2,10 @@ import type { PaymentMethodRepository, PaymentMethodType } from "../repositories
 
 export function createPaymentMethodService(paymentMethods: PaymentMethodRepository) {
     return {
-        create: (userId: string, type: PaymentMethodType) => paymentMethods.create(userId, type),
+        create: (userId: string, type: PaymentMethodType, nickname: string | null) => paymentMethods.create(userId, type, nickname),
         list: (userId: string, activeOnly: boolean) => paymentMethods.list(userId, activeOnly),
+        // Story 12. No email: removing a method changes no subscription.
+        deactivate: (userId: string, id: string) => paymentMethods.deactivate(userId, id),
     };
 }
 

@@ -73,6 +73,7 @@ export function createSendRemindersJob(deps: {
                         dueDate: row.dueDate,
                         daysLeft,
                         paymentMethodType: row.paymentMethodType,
+                        paymentMethodNickname: row.paymentMethodNickname,
                         renewalLink: row.renewalLink,
                     }));
                 const overdue: OverdueItem[] = rows
@@ -87,6 +88,7 @@ export function createSendRemindersJob(deps: {
                         dueDate: row.dueDate,
                         daysOverdue,
                         paymentMethodType: row.paymentMethodType,
+                        paymentMethodNickname: row.paymentMethodNickname,
                         renewalLink: row.renewalLink,
                     }))
                     .sort((a, b) => b.daysOverdue - a.daysOverdue || a.name.localeCompare(b.name));

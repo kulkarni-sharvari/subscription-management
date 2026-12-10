@@ -8,8 +8,12 @@ export type SubscriptionStatus = 'active' | 'active-unknown' | 'inactive'
 export interface PaymentMethod {
   id: string
   type: PaymentMethodType
+  // Optional label to tell two of the same type apart (Story 12).
+  nickname: string | null
   isActive: boolean
   createdAt: string
+  // Subscriptions that are not inactive and use it.
+  inUse: number
 }
 
 export interface Subscription {
@@ -21,7 +25,7 @@ export interface Subscription {
   subscriptionType: SubscriptionType
   status: SubscriptionStatus
   autoRenews: boolean
-  paymentMethod: { id: string; type: PaymentMethodType }
+  paymentMethod: { id: string; type: PaymentMethodType; nickname: string | null }
   currentCycle: { dueDate: string; status: 'paid' | 'due' } | null
 }
 
@@ -100,8 +104,23 @@ export const PERIOD_LABEL: Record<BillingPeriod, string> = {
   annually: 'Annually',
 }
 
-export const listPaymentMethods = () => api.get<PaymentMethod[]>('/payment-methods')
-export const createPaymentMethod = (type: PaymentMethodType) => api.post<PaymentMethod>('/payment-methods', { type })
+// "Chase Visa (Credit card)", or the type alone when there is no nickname. Rendered as text.
+export const methodLabel = (m: { type: PaymentMethodType; nickname?: string | null }) =>
+  m.nickname ? `${m.nickname} (${PAYMENT_METHOD_LABEL[m.type]})` : PAYMENT_METHOD_LABEL[m.type]
+
+// Mirrors the API: optional, at most 40 characters, no control characters, at most 4 digits.
+export function checkNickname(raw: string): string | undefined {
+  const value = raw.trim()
+  if (value.length > 40) return 'The nickname must be at most 40 characters'
+  if (hasControlCharacter(value)) return 'The nickname contains characters that are not allowed'
+  if (value.replace(/\D/g, '').length > 4) return 'A nickname can have at most 4 digits. Never enter a card number.'
+}
+
+export const listPaymentMethods = (activeOnly = true) => api.get<PaymentMethod[]>(`/payment-methods?activeOnly=${activeOnly}`)
+export const createPaymentMethod = (type: PaymentMethodType, nickname?: string) =>
+  api.post<PaymentMethod>('/payment-methods', nickname ? { type, nickname } : { type })
+// Story 12: a soft delete. Subscriptions that use it keep it.
+export const deactivatePaymentMethod = (id: string) => api.post<PaymentMethod>(`/payment-methods/${encodeURIComponent(id)}/deactivate`)
 export function listSubscriptions(status: SubscriptionStatus, cursor?: string | null) {
   const query = new URLSearchParams({ status })
   if (cursor) query.set('cursor', cursor)

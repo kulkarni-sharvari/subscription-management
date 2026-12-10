@@ -2,9 +2,10 @@ import { useEffect, useState } from 'react'
 import { api, toFormError } from '../api/client'
 import type { User } from '../auth/auth-context'
 import { AppShell } from '../components/AppShell'
+import { PaymentMethodsSection } from '../components/PaymentMethodsSection'
 
 // The user's own settings. Story 10: the monthly summary email can be turned off and on here (the
-// email's unsubscribe link only turns it off).
+// email's unsubscribe link only turns it off). Story 12: payment methods are managed here.
 export default function Settings() {
   const [monthlySummary, setMonthlySummary] = useState<boolean | null>(null)
   const [saving, setSaving] = useState(false)
@@ -56,6 +57,7 @@ export default function Settings() {
           </p>
         )}
       </section>
+      <PaymentMethodsSection />
     </AppShell>
   )
 }

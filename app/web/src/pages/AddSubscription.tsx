@@ -5,20 +5,19 @@ import {
   checkCost,
   checkLink,
   checkText,
-  createPaymentMethod,
   createSubscription,
   isValidIsoDate,
   listPaymentMethods,
   localToday,
-  PAYMENT_METHOD_LABEL,
+  methodLabel,
   PERIOD_LABEL,
   previewDueDate,
   type BillingPeriod,
   type NewSubscription,
   type PaymentMethod,
-  type PaymentMethodType,
   type SubscriptionType,
 } from '../api/subscriptions'
+import { AddPaymentMethod } from '../components/AddPaymentMethod'
 import { AppShell } from '../components/AppShell'
 import { FormField, SelectField } from '../components/FormField'
 
@@ -59,51 +58,6 @@ type MethodsState =
   | { kind: 'loading' }
   | { kind: 'error'; message: string }
   | { kind: 'ready'; methods: PaymentMethod[] }
-
-// A payment method is a type only (no card numbers are ever stored), so adding one is one choice.
-function AddPaymentMethod({ onAdded, onCancel }: { onAdded: (method: PaymentMethod) => void; onCancel?: () => void }) {
-  const [type, setType] = useState<PaymentMethodType>('credit_card')
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-
-  async function add() {
-    setBusy(true)
-    setError(null)
-    try {
-      onAdded(await createPaymentMethod(type))
-    } catch (err) {
-      setError(toFormError(err).message)
-      setBusy(false)
-    }
-  }
-
-  return (
-    <div className="stack">
-      <SelectField label="Payment method type" value={type} onChange={(e) => setType(e.target.value as PaymentMethodType)}>
-        {Object.entries(PAYMENT_METHOD_LABEL).map(([value, label]) => (
-          <option key={value} value={value}>
-            {label}
-          </option>
-        ))}
-      </SelectField>
-      {error && (
-        <p role="alert" className="alert-error">
-          {error}
-        </p>
-      )}
-      <div className="flex gap-3">
-        <button type="button" className="btn-secondary" onClick={() => void add()} disabled={busy}>
-          {busy ? 'Adding…' : 'Add payment method'}
-        </button>
-        {onCancel && (
-          <button type="button" className="btn-secondary" onClick={onCancel} disabled={busy}>
-            Cancel
-          </button>
-        )}
-      </div>
-    </div>
-  )
-}
 
 export default function AddSubscription() {
   const navigate = useNavigate()
@@ -277,7 +231,7 @@ export default function AddSubscription() {
                 <option value="">Choose…</option>
                 {methods.methods.map((method) => (
                   <option key={method.id} value={method.id}>
-                    {PAYMENT_METHOD_LABEL[method.type]} (added {new Date(method.createdAt).toLocaleDateString()})
+                    {methodLabel(method)}
                   </option>
                 ))}
               </SelectField>

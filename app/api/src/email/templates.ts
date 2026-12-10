@@ -14,6 +14,9 @@ export function escapeHtml(value: string): string {
 
 const PERIOD_LABEL = { monthly: "Monthly", "6_months": "Every 6 months", annually: "Annually" } as const;
 const METHOD_LABEL = { credit_card: "Credit card", debit_card: "Debit card", apple_pay: "Apple Pay" } as const;
+// "Chase Visa (Credit card)", or just the type when there is no nickname (Story 12). The result is
+// escaped where it is placed, like every other value.
+const methodLabel = (type: keyof typeof METHOD_LABEL, nickname?: string | null) => (nickname ? `${nickname} (${METHOD_LABEL[type]})` : METHOD_LABEL[type]);
 
 export interface EmailContent {
     subject: string;
@@ -33,7 +36,7 @@ function detailRows(sub: SubscriptionDetail): Array<[string, string]> {
         ["Billing", period],
         ["Start date", sub.startDate],
         [sub.billingPeriod ? "Next renewal" : "Due", sub.currentCycle?.dueDate ?? ""],
-        ["Payment method", METHOD_LABEL[sub.paymentMethod.type]],
+        ["Payment method", methodLabel(sub.paymentMethod.type, sub.paymentMethod.nickname)],
     ];
     if (sub.renewalLink) rows.push(["Renewal link", sub.renewalLink]);
     if (sub.cancellationLink) rows.push(["Cancellation link", sub.cancellationLink]);
@@ -74,6 +77,7 @@ export interface DigestItem {
     dueDate: string;
     daysLeft: number;
     paymentMethodType: keyof typeof METHOD_LABEL;
+    paymentMethodNickname?: string | null;
     renewalLink: string | null;
 }
 
@@ -90,6 +94,7 @@ export interface OverdueItem {
     dueDate: string;
     daysOverdue: number;
     paymentMethodType: keyof typeof METHOD_LABEL;
+    paymentMethodNickname?: string | null;
     renewalLink: string | null;
 }
 
@@ -120,7 +125,7 @@ export function renewalDigestEmail(items: DigestItem[], overdue: OverdueItem[] =
                     ["Renewal date", `${item.dueDate} (${daysAgo(item.daysOverdue)})`],
                     ["Cost", item.cost.toFixed(2)],
                     ["Billing", PERIOD_LABEL[item.billingPeriod]],
-                    ["Payment method", METHOD_LABEL[item.paymentMethodType]],
+                    ["Payment method", methodLabel(item.paymentMethodType, item.paymentMethodNickname)],
                 ];
                 if (item.renewalLink) list.push(["Renewal link", item.renewalLink]);
                 return list;
@@ -137,7 +142,7 @@ export function renewalDigestEmail(items: DigestItem[], overdue: OverdueItem[] =
                     ["Renews", `${item.dueDate} (${inDays(item.daysLeft)})`],
                     ["Cost", item.cost.toFixed(2)],
                     ["Billing", PERIOD_LABEL[item.billingPeriod]],
-                    ["Payment method", METHOD_LABEL[item.paymentMethodType]],
+                    ["Payment method", methodLabel(item.paymentMethodType, item.paymentMethodNickname)],
                 ];
                 if (item.renewalLink) list.push(["Renewal link", item.renewalLink]);
                 return list;
@@ -175,7 +180,7 @@ export function subscriptionRenewedEmail(sub: SubscriptionDetail, payments: numb
         ["Cost", sub.cost.toFixed(2)],
         ["Billing", sub.billingPeriod ? PERIOD_LABEL[sub.billingPeriod] : "One-time purchase"],
         ["Next renewal", sub.currentCycle?.dueDate ?? ""],
-        ["Payment method", METHOD_LABEL[sub.paymentMethod.type]],
+        ["Payment method", methodLabel(sub.paymentMethod.type, sub.paymentMethod.nickname)],
     ];
     const html = `<p>${escapeHtml(intro)}</p>` + htmlTable(rows);
     const text = [intro, "", ...rows.map(([label, value]) => `${label}: ${value}`)].join("\n");
@@ -207,7 +212,7 @@ export function subscriptionReactivatedEmail(sub: SubscriptionDetail): EmailCont
         ["Billing", sub.billingPeriod ? PERIOD_LABEL[sub.billingPeriod] : "One-time purchase"],
         ["Start date", sub.startDate],
         [sub.billingPeriod ? "Next renewal" : "Due", sub.currentCycle?.dueDate ?? ""],
-        ["Payment method", METHOD_LABEL[sub.paymentMethod.type]],
+        ["Payment method", methodLabel(sub.paymentMethod.type, sub.paymentMethod.nickname)],
     ];
     const html = `<p>${escapeHtml(intro)}</p>` + htmlTable(rows);
     const text = [intro, "", ...rows.map(([label, value]) => `${label}: ${value}`)].join("\n");

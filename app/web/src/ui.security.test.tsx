@@ -207,7 +207,7 @@ describe('Story 6: "I renewed"', () => {
           if (status !== 200) return json({ error: { code: 'INTERNAL', message: 'Something went wrong. Please try again.' } }, status)
           return json({ ...sub, status: 'active', currentCycle: { dueDate: '2026-12-01', status: 'paid' }, renewal: { allowed: false, reason: 'too_early', opensOn: '2026-11-26' } })
         }
-        if (url.endsWith('/payment-methods')) {
+        if (url.includes('/payment-methods')) {
           return json([
             { id: 'p1', type: 'credit_card', isActive: true, createdAt: '' },
             { id: 'p2', type: 'debit_card', isActive: true, createdAt: '' },
@@ -362,7 +362,7 @@ describe('Story 8: editing details in place', () => {
         const method = init.method ?? 'GET'
         calls.push({ method, url, body: init.body ? JSON.parse(init.body as string) : undefined })
         const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
-        if (url.endsWith('/payment-methods')) return json([{ id: 'p1', type: 'credit_card', isActive: true, createdAt: '' }])
+        if (url.includes('/payment-methods')) return json([{ id: 'p1', type: 'credit_card', isActive: true, createdAt: '' }])
         if (method === 'PATCH') {
           if (patchStatus === 409) return json({ error: { code: 'CONFLICT', message: 'This subscription changed since you opened it. Reload to see the latest.' } }, 409)
           const body = JSON.parse(init.body as string)
@@ -509,8 +509,9 @@ describe('Story 9: the spending page', () => {
     await screen.findByText('$241.27')
     const before = calls.length
     fireEvent.change(screen.getByLabelText('Period'), { target: { value: 'custom' } })
-    fireEvent.change(screen.getByLabelText('From'), { target: { value: '2026-12-01' } })
+    // "To" first: the range in between stays valid whatever today is, and is allowed to be sent.
     fireEvent.change(screen.getByLabelText('To'), { target: { value: '2026-11-01' } })
+    fireEvent.change(screen.getByLabelText('From'), { target: { value: '2026-12-01' } })
     expect(await screen.findByText('The start date must be on or before the end date')).toBeTruthy()
     fireEvent.change(screen.getByLabelText('From'), { target: { value: '2019-01-01' } })
     expect(await screen.findByText('The range can be at most 5 years')).toBeTruthy()
@@ -629,7 +630,7 @@ describe('Story 11: "Reactivate"', () => {
           if (status !== 200) return json({ error: { code: 'INTERNAL', message: 'Something went wrong. Please try again.' } }, status)
           return json({ ...detail, status: 'active', cancelledOn: null, startDate: '2026-11-26', currentCycle: { dueDate: '2026-12-26', status: 'paid' }, reactivation: undefined, renewal: { allowed: false, reason: 'too_early', opensOn: '2026-12-21' } })
         }
-        if (url.endsWith('/payment-methods')) {
+        if (url.includes('/payment-methods')) {
           return json([
             { id: 'p1', type: 'credit_card', isActive: true, createdAt: '' },
             { id: 'p2', type: 'debit_card', isActive: true, createdAt: '' },
@@ -752,5 +753,113 @@ describe('an inactive subscription never shows a renewal date', () => {
     fakeApi({ items: [item({ name: 'Netflix', status: 'inactive', currentCycle: { dueDate: '2026-12-05', status: 'paid' } })], nextCursor: null })
     show('/?status=inactive')
     expect(await screen.findByText(/Paid until 2026-12-05/)).toBeTruthy()
+  })
+})
+
+describe('Story 12: managing payment methods in Settings', () => {
+  type Call = { method: string; url: string; body?: unknown }
+  function fakeMethodsApi(methods: object[]) {
+    const calls: Call[] = []
+    let list = [...methods] as Array<Record<string, unknown>>
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init: RequestInit = {}) => {
+        const body = init.body ? JSON.parse(String(init.body)) : undefined
+        const method = init.method ?? 'GET'
+        calls.push({ method, url, body })
+        const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { 'Content-Type': 'application/json' } })
+        if (url.includes('/deactivate')) {
+          const id = url.split('/').at(-2)
+          const m = list.find((x) => x.id === id)!
+          list = list.filter((x) => x.id !== id)
+          return json({ ...m, isActive: false })
+        }
+        if (url.includes('/payment-methods') && method === 'POST') {
+          const created = { id: 'new', type: body.type, nickname: body.nickname ?? null, isActive: true, createdAt: '', inUse: 0 }
+          list.push(created)
+          return json(created, 201)
+        }
+        if (url.includes('/payment-methods')) return json(list)
+        return json({ id: 'me', email: 'me@example.com', timeZone: 'UTC', monthlySummary: true, createdAt: '' })
+      }),
+    )
+    return calls
+  }
+  const showSettings = () =>
+    render(
+      <AuthContext.Provider value={auth}>
+        <MemoryRouter initialEntries={['/settings']}>
+          <Routes>
+            <Route path="/settings" element={<Settings />} />
+          </Routes>
+        </MemoryRouter>
+      </AuthContext.Provider>,
+    )
+  const pm = (over: Record<string, unknown>) => ({ id: 'p1', type: 'credit_card', nickname: null, isActive: true, createdAt: '', inUse: 0, ...over })
+
+  it('lists methods with nickname and use count; nicknames render as text', async () => {
+    fakeMethodsApi([pm({ nickname: 'Chase Visa', inUse: 2 }), pm({ id: 'p2', nickname: EVIL })])
+    const { container } = showSettings()
+    expect(await screen.findByText('Chase Visa (Credit card)')).toBeTruthy()
+    expect(screen.getByText('Used by 2 subscriptions')).toBeTruthy()
+    expect(screen.getByText(`${EVIL} (Credit card)`)).toBeTruthy()
+    expect(container.querySelector('img')).toBeNull()
+  })
+
+  it('remove asks first, says subscriptions keep it, then sends a bodiless POST and drops it from the list', async () => {
+    const calls = fakeMethodsApi([pm({ nickname: 'Chase Visa', inUse: 2 })])
+    showSettings()
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove Chase Visa (Credit card)' }))
+    expect(screen.getByText(/The 2 subscriptions using it keep it until you change them/)).toBeTruthy()
+    expect(calls.filter((c) => c.method === 'POST')).toHaveLength(0)
+    fireEvent.click(screen.getByRole('button', { name: 'Yes, remove it' }))
+    expect(await screen.findByText('Chase Visa (Credit card) removed.')).toBeTruthy()
+    expect(calls.filter((c) => c.method === 'POST')).toEqual([{ method: 'POST', url: '/api/v1/payment-methods/p1/deactivate', body: undefined }])
+    expect(screen.queryByText('Used by 2 subscriptions')).toBeNull()
+  })
+
+  it('"Keep it" cancels without sending anything', async () => {
+    const calls = fakeMethodsApi([pm({})])
+    showSettings()
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove Credit card' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Keep it' }))
+    expect(calls.filter((c) => c.method === 'POST')).toHaveLength(0)
+    expect(screen.getByRole('button', { name: 'Remove Credit card' })).toBeTruthy()
+  })
+
+  it('adds one with a nickname; a card number in the nickname is refused before sending', async () => {
+    const calls = fakeMethodsApi([])
+    showSettings()
+    fireEvent.click(await screen.findByRole('button', { name: 'Add a payment method' }))
+    fireEvent.change(screen.getByLabelText('Nickname (optional)'), { target: { value: '4111 1111 1111 1111' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Add payment method' }))
+    expect(await screen.findByText(/at most 4 digits/)).toBeTruthy()
+    expect(calls.filter((c) => c.method === 'POST')).toHaveLength(0)
+
+    fireEvent.change(screen.getByLabelText('Nickname (optional)'), { target: { value: ' Amex 1005 ' } })
+    fireEvent.change(screen.getByLabelText('Payment method type'), { target: { value: 'debit_card' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Add payment method' }))
+    expect(await screen.findByText('Amex 1005 (Debit card) added.')).toBeTruthy()
+    expect(calls.filter((c) => c.method === 'POST')[0].body).toEqual({ type: 'debit_card', nickname: 'Amex 1005' })
+  })
+
+  it("a subscription's removed current method is still shown in its forms, marked removed", async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        const json = (b: unknown) => new Response(JSON.stringify(b), { status: 200, headers: { 'Content-Type': 'application/json' } })
+        if (url.includes('/payment-methods')) return json([pm({ nickname: 'Old card', isActive: false }), pm({ id: 'p2', type: 'debit_card' })])
+        return json({
+          ...item({ name: 'Netflix', paymentMethod: { id: 'p1', type: 'credit_card', nickname: 'Old card' } }),
+          renewalLink: null, cancellationLink: null, startDate: '2026-01-01', cancelledOn: null, createdAt: '', updatedAt: '2026-01-01T00:00:00.000Z',
+          renewal: { allowed: false, reason: 'too_early', opensOn: '2026-12-03' },
+        })
+      }),
+    )
+    show(`/subscriptions/${ID}`)
+    expect(await screen.findByText('Old card (Credit card)')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Edit details' }))
+    expect(await screen.findByRole('option', { name: 'Old card (Credit card) (current, removed)' })).toBeTruthy()
+    expect(screen.getByRole('option', { name: 'Debit card' })).toBeTruthy()
   })
 })
