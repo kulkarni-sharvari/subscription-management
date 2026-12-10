@@ -600,3 +600,157 @@ describe('Story 10: the monthly summary setting and the unsubscribe page', () =>
   })
 })
 
+
+describe('Story 11: "Reactivate"', () => {
+  const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+  const sub = (over: Record<string, unknown> = {}) => ({
+    ...item({ name: 'Netflix', category: 'TV', status: 'inactive', currentCycle: { dueDate: '2026-10-01', status: 'due' } }),
+    renewalLink: null,
+    cancellationLink: null,
+    startDate: '2026-01-01',
+    cancelledOn: '2026-10-05',
+    createdAt: '2026-01-01',
+    updatedAt: '2026-01-01',
+    renewal: { allowed: false, reason: 'inactive' },
+    reactivation: { allowed: true, mode: 'restart', earliestStartDate: '2026-10-01', latestStartDate: '2026-11-26' },
+    ...over,
+  })
+  type Call = { method: string; url: string; headers: Record<string, string>; body?: unknown }
+  function fakeReactivateApi(detail: object, statuses: number[] = [200]) {
+    const calls: Call[] = []
+    let n = 0
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init: RequestInit = {}) => {
+        calls.push({ method: init.method ?? 'GET', url, headers: (init.headers ?? {}) as Record<string, string>, body: init.body ? JSON.parse(init.body as string) : undefined })
+        const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+        if (url.endsWith('/reactivate')) {
+          const status = statuses[Math.min(n++, statuses.length - 1)]
+          if (status !== 200) return json({ error: { code: 'INTERNAL', message: 'Something went wrong. Please try again.' } }, status)
+          return json({ ...detail, status: 'active', cancelledOn: null, startDate: '2026-11-26', currentCycle: { dueDate: '2026-12-26', status: 'paid' }, reactivation: undefined, renewal: { allowed: false, reason: 'too_early', opensOn: '2026-12-21' } })
+        }
+        if (url.endsWith('/payment-methods')) {
+          return json([
+            { id: 'p1', type: 'credit_card', isActive: true, createdAt: '' },
+            { id: 'p2', type: 'debit_card', isActive: true, createdAt: '' },
+          ])
+        }
+        return json(detail)
+      }),
+    )
+    return calls
+  }
+  const posts = (calls: Call[]) => calls.filter((c) => c.url.endsWith('/reactivate'))
+  const confirm = () => fireEvent.click(screen.getByRole('button', { name: 'Confirm reactivation' }))
+
+  it('an inactive subscription offers Reactivate (and not renew or cancel); it sends the start date with a UUID key', async () => {
+    const calls = fakeReactivateApi(sub())
+    show(`/subscriptions/${ID}`)
+    fireEvent.click(await screen.findByRole('button', { name: 'Reactivate' }))
+    expect(screen.queryByRole('button', { name: 'I renewed' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'I cancelled' })).toBeNull()
+    await screen.findByRole('option', { name: 'Debit card' })
+    expect((screen.getByLabelText('Start date') as HTMLInputElement).value).toBe('2026-11-26')
+    expect(screen.getByText('Records 1 payment on 2026-11-26. Next renewal: 2026-12-26.')).toBeTruthy()
+    confirm()
+    expect(await screen.findByText('Reactivated. Next renewal: 2026-12-26.')).toBeTruthy()
+    const [call] = posts(calls)
+    expect(call.url).toBe(`/api/v1/subscriptions/${ID}/reactivate`)
+    expect(call.headers['Idempotency-Key']).toMatch(UUID)
+    expect(call.body).toEqual({ startDate: '2026-11-26' })
+    expect(screen.queryByText('Cancelled on')).toBeNull()
+  })
+
+  it('only what changed is sent, besides the start date', async () => {
+    const calls = fakeReactivateApi(sub())
+    show(`/subscriptions/${ID}`)
+    fireEvent.click(await screen.findByRole('button', { name: 'Reactivate' }))
+    await screen.findByRole('option', { name: 'Debit card' })
+    fireEvent.change(screen.getByLabelText('Start date'), { target: { value: '2026-11-10' } })
+    fireEvent.change(screen.getByLabelText('Cost'), { target: { value: '19.99' } })
+    fireEvent.change(screen.getByLabelText('Billing period'), { target: { value: 'annually' } })
+    confirm()
+    await screen.findByText(/Reactivated/)
+    expect(posts(calls)[0].body).toEqual({ startDate: '2026-11-10', cost: 19.99, billingPeriod: 'annually' })
+  })
+
+  it('a start date outside the allowed range is caught before sending', async () => {
+    const calls = fakeReactivateApi(sub())
+    show(`/subscriptions/${ID}`)
+    fireEvent.click(await screen.findByRole('button', { name: 'Reactivate' }))
+    fireEvent.change(screen.getByLabelText('Start date'), { target: { value: '2026-09-30' } })
+    confirm()
+    expect(await screen.findByText('The start date must be from 2026-10-01 to 2026-11-26')).toBeTruthy()
+    expect(posts(calls)).toHaveLength(0)
+  })
+
+  it('SEC-041: a retry after a failure reuses the same key', async () => {
+    const calls = fakeReactivateApi(sub(), [500, 200])
+    show(`/subscriptions/${ID}`)
+    fireEvent.click(await screen.findByRole('button', { name: 'Reactivate' }))
+    confirm()
+    expect(await screen.findByRole('alert')).toBeTruthy()
+    confirm()
+    await screen.findByText(/Reactivated/)
+    const keys = posts(calls).map((c) => c.headers['Idempotency-Key'])
+    expect(keys).toHaveLength(2)
+    expect(keys[0]).toBe(keys[1])
+  })
+
+  it('still paid up: Reactivate resumes it with no start date and no payment', async () => {
+    const calls = fakeReactivateApi(sub({ currentCycle: { dueDate: '2026-12-20', status: 'paid' }, reactivation: { allowed: true, mode: 'resume', paidUntil: '2026-12-20' } }))
+    show(`/subscriptions/${ID}`)
+    fireEvent.click(await screen.findByRole('button', { name: 'Reactivate' }))
+    await screen.findByRole('option', { name: 'Debit card' })
+    expect(screen.queryByLabelText('Start date')).toBeNull()
+    expect(screen.getByText('No new payment is recorded: it is paid up to 2026-12-20, which stays the next renewal.')).toBeTruthy()
+    confirm()
+    await screen.findByText(/Reactivated/)
+    expect(posts(calls)[0].body).toEqual({})
+  })
+})
+
+describe('an inactive subscription never shows a renewal date', () => {
+  const detail = (over: Record<string, unknown>) =>
+    fakeApi({
+      ...item({ name: 'Netflix', category: 'TV', status: 'inactive' }),
+      renewalLink: null,
+      cancellationLink: null,
+      startDate: '2026-11-05',
+      cancelledOn: '2026-11-20',
+      createdAt: '',
+      updatedAt: '',
+      renewal: { allowed: false, reason: 'inactive' },
+      reactivation: { allowed: true, mode: 'resume', paidUntil: '2026-12-05' },
+      ...over,
+    })
+
+  it('cancelled while paid up: "Paid until", not "Next renewal"', async () => {
+    detail({ currentCycle: { dueDate: '2026-12-05', status: 'paid' } })
+    show(`/subscriptions/${ID}`)
+    expect(await screen.findByText('Paid until')).toBeTruthy()
+    expect(screen.getByText('2026-12-05')).toBeTruthy()
+    expect(screen.queryByText('Next renewal')).toBeNull()
+  })
+
+  it('cancelled after a missed (unpaid) renewal: no date row at all', async () => {
+    detail({ currentCycle: { dueDate: '2026-11-01', status: 'due' } })
+    show(`/subscriptions/${ID}`)
+    expect(await screen.findByText('Cancelled on')).toBeTruthy()
+    expect(screen.queryByText('Next renewal')).toBeNull()
+    expect(screen.queryByText('Paid until')).toBeNull()
+  })
+
+  it('a one-time purchase says when it was paid', async () => {
+    detail({ billingPeriod: null, subscriptionType: 'one_time', currentCycle: { dueDate: '2026-11-05', status: 'paid' } })
+    show(`/subscriptions/${ID}`)
+    expect(await screen.findByText('Paid on')).toBeTruthy()
+    expect(screen.queryByText('Due')).toBeNull()
+  })
+
+  it('the list row says "Paid until" too', async () => {
+    fakeApi({ items: [item({ name: 'Netflix', status: 'inactive', currentCycle: { dueDate: '2026-12-05', status: 'paid' } })], nextCursor: null })
+    show('/?status=inactive')
+    expect(await screen.findByText(/Paid until 2026-12-05/)).toBeTruthy()
+  })
+})

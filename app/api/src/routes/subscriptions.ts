@@ -93,6 +93,16 @@ const renewBody = z
         if (body.missed !== "restarted" && body.restartDate) ctx.addIssue({ code: "custom", path: ["restartDate"], message: "A restart date goes only with \"restarted\"" });
     });
 
+// Story 11 "Reactivate" (FR-039, BR-013). Strict: the start date to restart (absent to resume a
+// subscription still paid up; the rules check which applies); cost, period and payment method
+// only if they changed. Everything else is reused from the record and cannot be sent.
+const reactivateBody = z.strictObject({
+    startDate: startDate.optional(),
+    cost: cost.optional(),
+    billingPeriod: z.enum(["monthly", "6_months", "annually"], "Choose monthly, every 6 months or annually").optional(),
+    paymentMethodId: z.uuid("Choose a payment method").optional(),
+});
+
 // Story 8 edit: the editable fields only (FR-030), each optional, with the same rules as create.
 // strictObject: status, start date, due date, type or anything else is a 400 (SEC-030). An empty
 // link clears it. expectedUpdatedAt is the updatedAt the form loaded (optimistic concurrency).
@@ -110,7 +120,7 @@ const editBody = z
     })
     .refine((body) => Object.keys(body).length > 1, { message: "Nothing to change" });
 
-// SEC-041: every renew carries a client-generated UUID, so a retry or double click records once.
+// SEC-041: every renew and reactivate carries a client-generated UUID, so a retry or double click records once.
 const idempotencyKey = z.uuid("Send an Idempotency-Key header with a UUID");
 
 const DEFAULT_PAGE_SIZE = 20;
@@ -201,6 +211,17 @@ export function createSubscriptionsRouter(service: SubscriptionService, limiters
         res.json(
             await service.renew(req.userId, id.data, { cost: body.cost, paymentMethodId: body.paymentMethodId, billingPeriod: body.billingPeriod, choice }, { requestId: req.requestId, idempotencyKey: key.data }),
         );
+    });
+
+    // Story 11: "Reactivate". Creates a billing row, so it carries an Idempotency-Key like renew.
+    router.post("/:id/reactivate", limiters.writes, async (req, res) => {
+        if (!req.userId) throw new UnauthorizedError();
+        const id = z.uuid().safeParse(req.params.id);
+        if (!id.success) throw new NotFoundError();
+        const key = idempotencyKey.safeParse(req.get("Idempotency-Key"));
+        if (!key.success) throw new ValidationError("Send an Idempotency-Key header with a UUID", "Idempotency-Key");
+        const body = parse(reactivateBody, req.body ?? {});
+        res.json(await service.reactivate(req.userId, id.data, body, { requestId: req.requestId, idempotencyKey: key.data }));
     });
 
     return router;

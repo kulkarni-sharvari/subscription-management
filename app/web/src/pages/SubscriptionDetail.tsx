@@ -5,6 +5,7 @@ import {
   checkCost,
   checkLink,
   checkText,
+  cycleDateLabel,
   formatMoney,
   getSubscription,
   isValidIsoDate,
@@ -14,10 +15,13 @@ import {
   PERIOD_LABEL,
   previewDueDate,
   cancelSubscription,
+  reactivateSubscription,
   renewSubscription,
   updateSubscription,
   type BillingPeriod,
   type PaymentMethod,
+  type ReactivationInfo,
+  type ReactivationRequest,
   type RenewalRequest,
   type SubscriptionEdit,
   type SubscriptionDetail as Detail,
@@ -229,11 +233,157 @@ function CancelConfirm({ sub, onDone, onBack }: { sub: Detail; onDone: (updated:
   )
 }
 
+interface ReactivateValues {
+  startDate: string
+  cost: string
+  paymentMethodId: string
+  billingPeriod: BillingPeriod
+}
+type ReactivateErrors = Partial<Record<keyof ReactivateValues, string>>
+
+// "Reactivate" (Story 11). The same record comes back: name, category, links and auto-renew are
+// reused, and cost, period or payment method are sent only if they changed. Restart: the user
+// confirms a start date and one payment is recorded. Resume (still paid up): no start date and no
+// payment; changes apply from the next renewal. The API checks everything again; the dates shown
+// here are a preview.
+function ReactivateForm({ sub, info, onDone, onCancel }: { sub: Detail; info: Extract<ReactivationInfo, { allowed: true }>; onDone: (u: Detail) => void; onCancel: () => void }) {
+  const resume = info.mode === 'resume'
+  const earliest = info.mode === 'restart' ? info.earliestStartDate : ''
+  const latest = info.mode === 'restart' ? info.latestStartDate : ''
+  const [key] = useState(() => crypto.randomUUID())
+  const [values, setValues] = useState<ReactivateValues>({
+    startDate: latest,
+    cost: String(sub.cost),
+    paymentMethodId: sub.paymentMethod.id,
+    billingPeriod: sub.billingPeriod ?? 'monthly',
+  })
+  const choices = useMethodChoices(sub)
+  const [errors, setErrors] = useState<ReactivateErrors>({})
+  const [formError, setFormError] = useState<string | null>(null)
+  const [submitting, setSubmitting] = useState(false)
+  const recurring = sub.subscriptionType === 'recurring'
+  const set = <K extends keyof ReactivateValues>(name: K, value: ReactivateValues[K]) => setValues((v) => ({ ...v, [name]: value }))
+
+  function validate(): ReactivateErrors {
+    const e: ReactivateErrors = {}
+    if (resume) {
+      // no start date to check
+    } else if (!isValidIsoDate(values.startDate)) e.startDate = 'Enter the start date'
+    else if (values.startDate < earliest || values.startDate > latest) e.startDate = `The start date must be from ${earliest} to ${latest}`
+    e.cost = checkCost(values.cost)
+    return Object.fromEntries(Object.entries(e).filter(([, m]) => m)) as ReactivateErrors
+  }
+
+  const validStart = isValidIsoDate(values.startDate)
+  const preview = resume
+    ? `No new payment is recorded: it is paid up to ${info.paidUntil}${recurring ? ', which stays the next renewal' : ''}.`
+    : !validStart
+    ? ''
+    : recurring
+      ? `Records 1 payment on ${values.startDate}. Next renewal: ${previewDueDate(values.startDate, values.billingPeriod)}.`
+      : `Records 1 payment on ${values.startDate}.`
+
+  async function submit(event: FormEvent) {
+    event.preventDefault()
+    const found = validate()
+    setErrors(found)
+    setFormError(null)
+    if (Object.keys(found).length > 0) return
+
+    const body: ReactivationRequest = resume ? {} : { startDate: values.startDate }
+    if (Number(values.cost) !== sub.cost) body.cost = Number(values.cost)
+    if (values.paymentMethodId !== sub.paymentMethod.id) body.paymentMethodId = values.paymentMethodId
+    if (recurring && values.billingPeriod !== sub.billingPeriod) body.billingPeriod = values.billingPeriod
+
+    setSubmitting(true)
+    try {
+      onDone(await reactivateSubscription(sub.id, body, key))
+    } catch (err) {
+      const { message, field } = toFormError(err)
+      if (field && field in values) setErrors({ [field]: message })
+      else setFormError(message)
+      setSubmitting(false)
+    }
+  }
+
+  return (
+    <form className="stack" onSubmit={(e) => void submit(e)} noValidate aria-label="Reactivate subscription">
+      <h2 className="font-medium">Reactivate {sub.name}</h2>
+      <p className="muted">
+        Its name, category, links and auto-renew setting are kept.
+        {resume ? ' Changes below apply from the next renewal.' : ' The time it was cancelled stays unpaid.'}
+      </p>
+      {!resume && (
+        <FormField
+          label="Start date"
+          type="date"
+          value={values.startDate}
+          min={earliest}
+          max={latest}
+          error={errors.startDate}
+          hint="The day you subscribed again"
+          onChange={(e) => set('startDate', e.target.value)}
+        />
+      )}
+      <FormField label="Cost" inputMode="decimal" value={values.cost} error={errors.cost} onChange={(e) => set('cost', e.target.value)} />
+      {recurring && (
+        <SelectField label="Billing period" value={values.billingPeriod} onChange={(e) => set('billingPeriod', e.target.value as BillingPeriod)}>
+          {Object.entries(PERIOD_LABEL).map(([value, label]) => (
+            <option key={value} value={value}>
+              {label}
+            </option>
+          ))}
+        </SelectField>
+      )}
+      <SelectField label="Payment method" value={values.paymentMethodId} error={errors.paymentMethodId} onChange={(e) => set('paymentMethodId', e.target.value)}>
+        {choices.map((m) => (
+          <option key={m.id} value={m.id}>
+            {PAYMENT_METHOD_LABEL[m.type]}
+            {m.id === sub.paymentMethod.id ? ' (current)' : ''}
+          </option>
+        ))}
+      </SelectField>
+
+      {preview && <p className="muted">{preview}</p>}
+      {formError && (
+        <p role="alert" className="alert-error">
+          {formError}
+        </p>
+      )}
+      <div className="flex gap-3">
+        <button type="submit" className="btn-primary" disabled={submitting}>
+          {submitting ? 'Saving…' : 'Confirm reactivation'}
+        </button>
+        <button type="button" className="btn-secondary" onClick={onCancel} disabled={submitting}>
+          Cancel
+        </button>
+      </div>
+    </form>
+  )
+}
+
+// An inactive subscription offers only "Reactivate" (or says from when it can).
+function InactiveActions({ sub, onReactivated }: { sub: Detail; onReactivated: (u: Detail) => void }) {
+  const [open, setOpen] = useState(false)
+  const info = sub.reactivation
+  if (!info?.allowed) return null
+  if (open) {
+    return <ReactivateForm sub={sub} info={info} onCancel={() => setOpen(false)} onDone={(u) => { setOpen(false); onReactivated(u) }} />
+  }
+  return (
+    <div className="action-row">
+      <button type="button" className="btn-primary" onClick={() => setOpen(true)}>
+        Reactivate
+      </button>
+    </div>
+  )
+}
+
 // What the detail page offers: the explanation, then "I renewed" and "I cancelled" on one line,
 // right-aligned. Opening one replaces the line with its form.
-function Actions({ sub, onRenewed, onCancelled }: { sub: Detail; onRenewed: (u: Detail) => void; onCancelled: (u: Detail) => void }) {
+function Actions({ sub, onRenewed, onCancelled, onReactivated }: { sub: Detail; onRenewed: (u: Detail) => void; onCancelled: (u: Detail) => void; onReactivated: (u: Detail) => void }) {
   const [mode, setMode] = useState<'idle' | 'renewing' | 'cancelling'>('idle')
-  if (sub.status === 'inactive') return null
+  if (sub.status === 'inactive') return <InactiveActions sub={sub} onReactivated={onReactivated} />
   const renewal = sub.renewal
   const canRenew = renewal?.allowed === true
 
@@ -388,10 +538,9 @@ function EditForm({ sub, onSaved, onDiscard, onReload }: { sub: Detail; onSaved:
       <dl className="detail-list">
         <dt>Start date</dt>
         <dd>{sub.startDate}</dd>
-        <dt>{sub.billingPeriod ? 'Next renewal' : 'Due'}</dt>
-        <dd>{sub.currentCycle?.dueDate ?? '—'}</dd>
+        <CycleDate sub={sub} />
       </dl>
-      <p className="muted">The start date and next renewal change only when you record a renewal or a cancellation.</p>
+      <p className="muted">The start date and next renewal change only when you record a renewal or reactivate it.</p>
 
       {formError && (
         <div role="alert" className="alert-error stack">
@@ -414,6 +563,18 @@ function EditForm({ sub, onSaved, onDiscard, onReload }: { sub: Detail; onSaved:
         </button>
       </div>
     </form>
+  )
+}
+
+// The newest cycle's date with what it means ("Next renewal", or "Paid until" once inactive).
+function CycleDate({ sub }: { sub: Detail }) {
+  const shown = cycleDateLabel(sub)
+  if (!shown) return null
+  return (
+    <>
+      <dt>{shown.label}</dt>
+      <dd>{shown.date}</dd>
+    </>
   )
 }
 
@@ -530,8 +691,7 @@ export default function SubscriptionDetail() {
             </dd>
             <dt>Start date</dt>
             <dd>{current.subscription.startDate}</dd>
-            <dt>{current.subscription.billingPeriod ? 'Next renewal' : 'Due'}</dt>
-            <dd>{current.subscription.currentCycle?.dueDate ?? '—'}</dd>
+            <CycleDate sub={current.subscription} />
             <dt>Payment method</dt>
             <dd>{PAYMENT_METHOD_LABEL[current.subscription.paymentMethod.type]}</dd>
             {current.subscription.cancelledOn && (
@@ -565,6 +725,14 @@ export default function SubscriptionDetail() {
             onCancelled={(updated) => {
               setState({ kind: 'ready', id, subscription: updated })
               setNotice('Cancellation recorded. It is now inactive and you will get no more reminders for it.')
+            }}
+            onReactivated={(updated) => {
+              setState({ kind: 'ready', id, subscription: updated })
+              setNotice(
+                updated.billingPeriod
+                  ? `Reactivated. Next renewal: ${updated.currentCycle?.dueDate ?? '—'}.`
+                  : 'Reactivated.',
+              )
             }}
           />
           </>

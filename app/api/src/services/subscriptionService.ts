@@ -1,11 +1,11 @@
 import { addBillingPeriod } from "../domain/billingDates.js";
 import { NotFoundError } from "../errors.js";
-import type { NewSubscription, PageKey, RenewalInput, SubscriptionEdit, SubscriptionRepository, SubscriptionStatus } from "../repositories/subscriptionRepository.js";
+import type { NewSubscription, PageKey, ReactivationInput, RenewalInput, SubscriptionEdit, SubscriptionRepository, SubscriptionStatus } from "../repositories/subscriptionRepository.js";
 import type { NotificationService } from "./notificationService.js";
 
 export function createSubscriptionService(deps: {
     subscriptions: SubscriptionRepository;
-    notifications: Pick<NotificationService, "subscriptionsAdded" | "subscriptionRenewed" | "subscriptionCancelled">;
+    notifications: Pick<NotificationService, "subscriptionsAdded" | "subscriptionRenewed" | "subscriptionCancelled" | "subscriptionReactivated">;
 }) {
     return {
         // FR-010 to FR-013, FR-044. The status is never an input: a new subscription is always active.
@@ -57,6 +57,18 @@ export function createSubscriptionService(deps: {
             if (result.statusChanged && !result.replayed) {
                 deps.notifications.subscriptionRenewed(userId, result.subscription, result.payments).catch((err: unknown) => {
                     console.error("subscription-renewed email failed", { userId, reason: err instanceof Error ? err.message : "unknown" });
+                });
+            }
+            return result.subscription;
+        },
+
+        // Story 11, FR-039: "Reactivate". The status always changes (inactive -> active), so one
+        // email per action; a repeated request (same key) sends nothing. Best effort, as above.
+        async reactivate(userId: string, id: string, input: ReactivationInput, ctx: { requestId: string; idempotencyKey: string }) {
+            const result = await deps.subscriptions.reactivate(userId, id, input, ctx);
+            if (!result.replayed) {
+                deps.notifications.subscriptionReactivated(userId, result.subscription).catch((err: unknown) => {
+                    console.error("subscription-reactivated email failed", { userId, reason: err instanceof Error ? err.message : "unknown" });
                 });
             }
             return result.subscription;

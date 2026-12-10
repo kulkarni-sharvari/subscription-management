@@ -2,6 +2,7 @@ import type pg from "pg";
 import { z } from "zod";
 import { withUserContext } from "../db/pool.js";
 import { isValidIsoDate, type BillingPeriod } from "../domain/billingDates.js";
+import { planReactivation, reactivationInfo, ReactivationRefused, type ReactivationInfo } from "../domain/reactivation.js";
 import { planRenewal, renewalInfo, RenewalRefused, type RenewalChoice, type RenewalInfo } from "../domain/renewal.js";
 import { isValidTimeZone, localDateAndHour } from "../domain/timeZones.js";
 import { ConflictError, NotFoundError, ValidationError } from "../errors.js";
@@ -53,6 +54,9 @@ export interface SubscriptionDetail extends SubscriptionListItem {
     // Whether "I renewed" applies now, and what it would record (Story 6). Set on reads of one
     // subscription; absent right after creating one.
     renewal?: RenewalInfo;
+    // Whether "Reactivate" applies now and which start dates it accepts (Story 11). Only on an
+    // inactive subscription.
+    reactivation?: ReactivationInfo;
 }
 
 // What an edit may change (Story 8, FR-030). Absent means unchanged; null clears a link.
@@ -85,6 +89,21 @@ export interface RenewalInput {
     paymentMethodId?: string;
     billingPeriod?: BillingPeriod;
     choice: RenewalChoice;
+}
+
+// What reactivation takes (Story 11, BR-013). Everything else is reused from the record.
+export interface ReactivationInput {
+    // Required to restart; must be absent to resume (still paid up).
+    startDate?: string;
+    cost?: number;
+    billingPeriod?: BillingPeriod;
+    paymentMethodId?: string;
+}
+
+export interface ReactivationResult {
+    subscription: SubscriptionDetail;
+    // The same Idempotency-Key was used before: nothing new was recorded (SEC-041).
+    replayed: boolean;
 }
 
 export interface RenewalResult {
@@ -403,6 +422,92 @@ export function createSubscriptionRepository(pool: pg.Pool) {
                 };
             });
         },
+
+        // Story 11, FR-039, BR-013: "Reactivate". The same record comes back (name, category,
+        // links, auto-renew and, unless changed, cost, period and payment method are reused) and
+        // the cancellation date is cleared. Restart: a new start date and one new paid cycle.
+        // Resume (still paid up): no new cycle, the start date stays, and changed values apply
+        // from the next renewal. One transaction with the row locked, so a double submit records
+        // once (the others find it active: 409). A restart's key is stored on its billing row, so
+        // the same key again returns the current state (SEC-041); a resume creates nothing, so a
+        // repeat is a 409, like cancel.
+        async reactivate(userId: string, id: string, input: ReactivationInput, ctx: { requestId: string; idempotencyKey: string }): Promise<ReactivationResult> {
+            return withUserContext(pool, userId, async (client) => {
+                const locked = await client.query(
+                    `SELECT s.status, s.subscription_type, s.billing_period, s.price, s.payment_method_id, p.time_zone
+                       FROM subscriptions s JOIN profiles p ON p.id = s.user_id
+                      WHERE s.id = $1 AND s.user_id = $2
+                      FOR UPDATE OF s`,
+                    [id, userId],
+                );
+                if (locked.rowCount !== 1) throw new NotFoundError();
+                const sub = locked.rows[0];
+
+                const seen = await client.query("SELECT 1 FROM billing WHERE subscription_id = $1 AND idempotency_key = $2", [id, ctx.idempotencyKey]);
+                if (seen.rowCount === 1) return { subscription: (await selectDetail(client, userId, id))!, replayed: true };
+
+                const last = await client.query("SELECT due_date FROM billing WHERE subscription_id = $1 ORDER BY due_date DESC LIMIT 1", [id]);
+                let plan;
+                try {
+                    plan = planReactivation(
+                        {
+                            status: sub.status,
+                            subscriptionType: sub.subscription_type,
+                            currentPeriod: sub.billing_period,
+                            lastDue: last.rows[0]?.due_date ?? null,
+                            today: localToday(sub.time_zone),
+                        },
+                        { startDate: input.startDate, billingPeriod: input.billingPeriod },
+                    );
+                } catch (err) {
+                    if (err instanceof ReactivationRefused) {
+                        throw err.kind === "conflict" ? new ConflictError(err.message) : new ValidationError(err.message, err.field);
+                    }
+                    throw err;
+                }
+
+                // A new payment method must be the caller's own and active. On a restart the stored
+                // one is checked too: a removed card cannot take the new payment.
+                const paymentMethodId = input.paymentMethodId ?? sub.payment_method_id;
+                const method =
+                    input.paymentMethodId !== undefined || plan.kind === "restart"
+                        ? await client.query("SELECT 1 FROM payment_methods WHERE id = $1 AND user_id = $2 AND is_active", [paymentMethodId, userId])
+                        : { rowCount: 1 };
+                if (method.rowCount !== 1) {
+                    throw new ValidationError(
+                        input.paymentMethodId ? "Choose one of your active payment methods" : "The saved payment method was removed. Choose another one.",
+                        "paymentMethodId",
+                    );
+                }
+                const price = input.cost !== undefined ? input.cost.toFixed(2) : sub.price;
+
+                if (plan.kind === "resume") {
+                    await client.query(
+                        `UPDATE subscriptions
+                            SET status = 'active', cancelled_on = NULL, price = $3, billing_period = $4, payment_method_id = $5, updated_at = now()
+                          WHERE id = $1 AND user_id = $2`,
+                        [id, userId, price, plan.billingPeriod, paymentMethodId],
+                    );
+                    return { subscription: (await selectDetail(client, userId, id))!, replayed: false };
+                }
+
+                // One new row; earlier ones, lapsed or not, are never touched (BR-021). The gap
+                // since the cancellation stays unpaid. The payment is made on the start date.
+                await client.query(
+                    `INSERT INTO billing (subscription_id, user_id, amount, payment_method_id, status, due_date, paid_on, created_by, request_id, idempotency_key)
+                     VALUES ($1, $2, $3, $4, 'paid', $5, $6, 'user', $7, $8)`,
+                    [id, userId, price, paymentMethodId, plan.dueDate, plan.startDate, ctx.requestId, ctx.idempotencyKey],
+                );
+                await client.query(
+                    `UPDATE subscriptions
+                        SET status = 'active', cancelled_on = NULL, start_date = $3::date, price = $4,
+                            billing_period = $5, payment_method_id = $6, updated_at = now()
+                      WHERE id = $1 AND user_id = $2`,
+                    [id, userId, plan.startDate, price, plan.billingPeriod, paymentMethodId],
+                );
+                return { subscription: (await selectDetail(client, userId, id))!, replayed: false };
+            });
+        },
     };
 }
 
@@ -435,6 +540,14 @@ async function selectDetail(client: pg.PoolClient, userId: string, id: string): 
                 subscriptionType: item.subscriptionType,
                 billingPeriod: item.billingPeriod,
                 currentDue: item.currentCycle.dueDate,
+                today: localToday(row.time_zone),
+            }),
+        }),
+        ...(item.status === "inactive" && {
+            reactivation: reactivationInfo({
+                status: item.status,
+                subscriptionType: item.subscriptionType,
+                lastDue: item.currentCycle?.dueDate ?? null,
                 today: localToday(row.time_zone),
             }),
         }),

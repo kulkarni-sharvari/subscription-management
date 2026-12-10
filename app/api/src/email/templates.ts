@@ -197,6 +197,22 @@ export function subscriptionCancelledEmail(sub: SubscriptionDetail): EmailConten
     return { subject, html, text };
 }
 
+// The status-change email for "Reactivate" (Story 11, FR-034): one per action.
+export function subscriptionReactivatedEmail(sub: SubscriptionDetail): EmailContent {
+    const subject = `Reactivation recorded: ${sub.name}`;
+    const intro = "You reactivated a subscription. It is active again and reminders resume.";
+    const rows: Array<[string, string]> = [
+        ["Name", sub.name],
+        ["Cost", sub.cost.toFixed(2)],
+        ["Billing", sub.billingPeriod ? PERIOD_LABEL[sub.billingPeriod] : "One-time purchase"],
+        ["Start date", sub.startDate],
+        [sub.billingPeriod ? "Next renewal" : "Due", sub.currentCycle?.dueDate ?? ""],
+        ["Payment method", METHOD_LABEL[sub.paymentMethod.type]],
+    ];
+    const html = `<p>${escapeHtml(intro)}</p>` + htmlTable(rows);
+    const text = [intro, "", ...rows.map(([label, value]) => `${label}: ${value}`)].join("\n");
+    return { subject, html, text };
+}
 
 // The monthly summary (Story 10, FR-052): last month's payments and today's monthly cost, from the
 // same figures as the Spending page. Only numbers, category names and subscription names: no

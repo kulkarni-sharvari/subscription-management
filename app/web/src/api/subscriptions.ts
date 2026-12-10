@@ -35,6 +35,22 @@ export interface SubscriptionDetail extends Subscription {
   cancelledOn: string | null
   // What "I renewed" can do now (Story 6). Worked out by the API in the user's time zone.
   renewal?: RenewalInfo
+  reactivation?: ReactivationInfo
+}
+
+export type ReactivationInfo =
+  | { allowed: false; reason: 'not_inactive' }
+  // Still paid up: back to active on that paid cycle, with no new payment and no start date.
+  | { allowed: true; mode: 'resume'; paidUntil: string }
+  // The paid period is over: a new start date (from earliest to today) and one new payment.
+  | { allowed: true; mode: 'restart'; earliestStartDate: string; latestStartDate: string }
+
+// The start date only to restart; the rest only if it changed (everything else is reused).
+export interface ReactivationRequest {
+  startDate?: string
+  cost?: number
+  billingPeriod?: BillingPeriod
+  paymentMethodId?: string
 }
 
 export type RenewalInfo =
@@ -132,6 +148,22 @@ export const cancelSubscription = (id: string) => api.post<SubscriptionDetail>(`
 // `key` is one UUID per renewal attempt, reused on a retry, so a double submit records once (SEC-041).
 export const renewSubscription = (id: string, body: RenewalRequest, key: string) =>
   api.post<SubscriptionDetail>(`/subscriptions/${encodeURIComponent(id)}/renew`, body, { 'Idempotency-Key': key })
+// Story 11. One key per attempt, reused on a retry, like renew (SEC-041).
+export const reactivateSubscription = (id: string, body: ReactivationRequest, key: string) =>
+  api.post<SubscriptionDetail>(`/subscriptions/${encodeURIComponent(id)}/reactivate`, body, { 'Idempotency-Key': key })
+
+// What the newest cycle's date means, for the detail page and the list. An inactive subscription
+// will not renew, so its date is never called a renewal: a paid cycle is "paid until", a one-time
+// purchase was "paid on", and a lapsed cycle (never paid) has no date worth showing (null).
+export function cycleDateLabel(sub: Subscription): { label: string; date: string } | null {
+  const cycle = sub.currentCycle
+  if (!cycle) return null
+  if (sub.status === 'inactive') {
+    if (!sub.billingPeriod) return { label: 'Paid on', date: cycle.dueDate }
+    return cycle.status === 'paid' ? { label: 'Paid until', date: cycle.dueDate } : null
+  }
+  return { label: sub.billingPeriod ? 'Next renewal' : 'Due', date: cycle.dueDate }
+}
 
 // One currency for the whole app (BR-011). Change it here if the account currency changes.
 const money = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link, useLocation, useSearchParams } from 'react-router'
 import { toFormError } from '../api/client'
 import {
+  cycleDateLabel,
   formatMoney,
   listSubscriptions,
   PAYMENT_METHOD_LABEL,
@@ -24,11 +25,15 @@ const EMPTY_TEXT: Record<SubscriptionStatus, string> = {
   inactive: 'No inactive subscriptions. Cancelled subscriptions are kept here.',
 }
 
-// The date line of a row. For a subscription that is not active it is the last date a payment was due.
+// The date line of a row. An inactive one never says "renews": it says until when it was paid
+// (or, if its last renewal was never paid, when that was due).
 function dateLine(sub: Subscription): string {
   const date = sub.currentCycle?.dueDate ?? '—'
   if (sub.status === 'active-unknown') return `Renewal missed ${date}`
-  if (sub.status === 'inactive') return `Last due ${date}`
+  if (sub.status === 'inactive') {
+    const shown = cycleDateLabel(sub)
+    return shown ? `${shown.label} ${shown.date}` : `Last due ${date}`
+  }
   return `${sub.billingPeriod ? 'Renews' : 'Due'} ${date}`
 }
 
