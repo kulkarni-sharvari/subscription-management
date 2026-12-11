@@ -17,6 +17,8 @@ export interface AuthState {
   register: (email: string, password: string) => Promise<string>
   confirmEmail: (tokenHash: string) => Promise<void>
   logout: () => Promise<void>
+  // Story 18: the account was deleted (the API already cleared the cookies). Ends the session here.
+  accountDeleted: () => void
 }
 
 export const AuthContext = createContext<AuthState | null>(null)

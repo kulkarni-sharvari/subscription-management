@@ -444,7 +444,13 @@ export function createSubscriptionRepository(pool: pg.Pool) {
                 const sub = locked.rows[0];
 
                 const seen = await client.query("SELECT 1 FROM billing WHERE subscription_id = $1 AND idempotency_key = $2", [id, ctx.idempotencyKey]);
-                if (seen.rowCount === 1) return { subscription: (await selectDetail(client, userId, id))!, replayed: true };
+                if (seen.rowCount === 1) {
+                    // The key was used before on this subscription. If that was a reactivation it is
+                    // active now: return it. If it is still cancelled the key belonged to another
+                    // request (a renew), so reusing it here is refused, not reported as done.
+                    if (sub.status === "inactive") throw new ConflictError("This request key was already used for a different request. Try again.");
+                    return { subscription: (await selectDetail(client, userId, id))!, replayed: true };
+                }
 
                 const last = await client.query("SELECT due_date FROM billing WHERE subscription_id = $1 ORDER BY due_date DESC LIMIT 1", [id]);
                 let plan;
@@ -453,7 +459,7 @@ export function createSubscriptionRepository(pool: pg.Pool) {
                         {
                             status: sub.status,
                             subscriptionType: sub.subscription_type,
-                            currentPeriod: sub.billing_period,
+                            period: sub.billing_period,
                             lastDue: last.rows[0]?.due_date ?? null,
                             today: localToday(sub.time_zone),
                         },
@@ -466,13 +472,10 @@ export function createSubscriptionRepository(pool: pg.Pool) {
                     throw err;
                 }
 
-                // A new payment method must be the caller's own and active. On a restart the stored
-                // one is checked too: a removed card cannot take the new payment.
+                // The payment method must be the caller's own and active, whether new or stored, on a
+                // restart and a resume alike: an active subscription never points at a removed card.
                 const paymentMethodId = input.paymentMethodId ?? sub.payment_method_id;
-                const method =
-                    input.paymentMethodId !== undefined || plan.kind === "restart"
-                        ? await client.query("SELECT 1 FROM payment_methods WHERE id = $1 AND user_id = $2 AND is_active", [paymentMethodId, userId])
-                        : { rowCount: 1 };
+                const method = await client.query("SELECT 1 FROM payment_methods WHERE id = $1 AND user_id = $2 AND is_active", [paymentMethodId, userId]);
                 if (method.rowCount !== 1) {
                     throw new ValidationError(
                         input.paymentMethodId ? "Choose one of your active payment methods" : "The saved payment method was removed. Choose another one.",
@@ -548,6 +551,7 @@ async function selectDetail(client: pg.PoolClient, userId: string, id: string): 
                 status: item.status,
                 subscriptionType: item.subscriptionType,
                 lastDue: item.currentCycle?.dueDate ?? null,
+                period: item.billingPeriod,
                 today: localToday(row.time_zone),
             }),
         }),

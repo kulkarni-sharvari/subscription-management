@@ -83,6 +83,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           setStatus('anonymous')
         }
       },
+      accountDeleted() {
+        setUser(null)
+        setStatus('anonymous')
+      },
     }),
     [status, user, loadUser],
   )

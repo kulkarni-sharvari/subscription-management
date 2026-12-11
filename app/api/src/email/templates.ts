@@ -219,6 +219,28 @@ export function subscriptionReactivatedEmail(sub: SubscriptionDetail): EmailCont
     return { subject, html, text };
 }
 
+// Story 18, FR-100: the one-time deletion code. Only the code and how to ignore it; no account data.
+export function deletionCodeEmail(code: string): EmailContent {
+    const subject = "Your account deletion code";
+    const lines = [
+        `Your code to delete your Subscription Manager account is ${code}.`,
+        "It works once and expires in 10 minutes.",
+        "If you did not ask to delete your account, ignore this email: nothing will happen. Consider changing your password.",
+    ];
+    return { subject, html: lines.map((l) => `<p>${escapeHtml(l)}</p>`).join(""), text: lines.join("\n\n") };
+}
+
+// Story 18, FR-105: sent once after the account is deleted. No subscription or financial data.
+export function accountDeletedEmail(): EmailContent {
+    const subject = "Your account was deleted";
+    const lines = [
+        "Your Subscription Manager account and its data were permanently deleted. This cannot be undone.",
+        "Past payment records are kept without any link to you.",
+        "If you did not do this, contact support.",
+    ];
+    return { subject, html: lines.map((l) => `<p>${escapeHtml(l)}</p>`).join(""), text: lines.join("\n\n") };
+}
+
 // The monthly summary (Story 10, FR-052): last month's payments and today's monthly cost, from the
 // same figures as the Spending page. Only numbers, category names and subscription names: no
 // payment details. The unsubscribe link goes to a page with a button, never a GET that changes

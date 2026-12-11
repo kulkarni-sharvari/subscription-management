@@ -4,7 +4,7 @@
 import supertest from "supertest";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import { addBillingPeriod, addDays } from "../src/domain/billingDates.js";
-import { planReactivation, reactivationInfo, ReactivationRefused, type ReactivationState } from "../src/domain/reactivation.js";
+import { firstStartDueAfter, planReactivation, reactivationInfo, ReactivationRefused, type ReactivationState } from "../src/domain/reactivation.js";
 import { subscriptionReactivatedEmail } from "../src/email/templates.js";
 import type { EmailMessage } from "../src/services/emailService.js";
 import { addBilling, addPaymentMethod, addSubscription, connect, createUser, type Db } from "./dbHelpers.js";
@@ -13,12 +13,12 @@ import { buildDbTestApp, createTestKeys, JOB_SECRET, ORIGIN, sessionCookie, type
 const local = inject("localPg");
 
 describe("the reactivation rules (pure)", () => {
-    const base: ReactivationState & { currentPeriod: "monthly" } = {
+    const base: ReactivationState = {
         status: "inactive",
         subscriptionType: "recurring",
-        lastDue: "2026-10-01",
+        lastDue: "2026-10-30",
         today: "2026-11-26",
-        currentPeriod: "monthly",
+        period: "monthly",
     };
     const refusal = (fn: () => unknown) => {
         try {
@@ -31,10 +31,28 @@ describe("the reactivation rules (pure)", () => {
     };
 
     it("any day from the end of the last paid period to today", () => {
-        expect(reactivationInfo(base)).toEqual({ allowed: true, mode: "restart", earliestStartDate: "2026-10-01", latestStartDate: "2026-11-26" });
+        expect(reactivationInfo(base)).toEqual({ allowed: true, mode: "restart", earliestStartDate: "2026-10-30", latestStartDate: "2026-11-26" });
         expect(planReactivation(base, { startDate: "2026-11-10" })).toEqual({ kind: "restart", startDate: "2026-11-10", dueDate: "2026-12-10", billingPeriod: "monthly" });
-        expect(planReactivation(base, { startDate: "2026-10-01" }).dueDate).toBe("2026-11-01");
+        expect(planReactivation(base, { startDate: "2026-10-30" }).dueDate).toBe("2026-11-30");
         expect(planReactivation(base, { startDate: "2026-11-26" }).dueDate).toBe("2026-12-26");
+    });
+
+    it("never a payment that is overdue at once: the first due date must be after today, for the period chosen", () => {
+        // Last paid long ago: the earliest start is one period before today, not the old due date.
+        const old = { ...base, lastDue: "2025-01-01" };
+        expect(firstStartDueAfter("2026-11-26", "monthly")).toBe("2026-10-27");
+        expect(firstStartDueAfter("2026-11-26", "annually")).toBe("2025-11-27");
+        // Month end: 02-28 + 1 month is 03-28, not after 03-30, so the earliest start is 03-01.
+        expect(firstStartDueAfter("2026-03-30", "monthly")).toBe("2026-03-01");
+        expect(reactivationInfo(old)).toMatchObject({ mode: "restart", earliestStartDate: "2026-10-27" });
+        expect(reactivationInfo({ ...old, period: "annually" })).toMatchObject({ mode: "restart", earliestStartDate: "2025-11-27" });
+        expect(refusal(() => planReactivation(old, { startDate: "2026-10-26" }))).toEqual({ kind: "invalid", field: "startDate" });
+        expect(planReactivation(old, { startDate: "2026-10-27" }).dueDate).toBe("2026-11-27");
+        // The same date is fine with a longer period chosen in the form.
+        expect(planReactivation(old, { startDate: "2026-01-01", billingPeriod: "annually" }).dueDate).toBe("2027-01-01");
+        expect(refusal(() => planReactivation(old, { startDate: "2026-01-01" }))).toEqual({ kind: "invalid", field: "startDate" });
+        // A one-time purchase has no next due date to protect.
+        expect(reactivationInfo({ ...old, subscriptionType: "one_time", period: null })).toMatchObject({ earliestStartDate: "2025-01-02" });
     });
 
     it("a new billing period sets the first due date", () => {
@@ -42,7 +60,7 @@ describe("the reactivation rules (pure)", () => {
     });
 
     it("refuses a start before the last paid period ends (an overlapping payment) or in the future", () => {
-        expect(refusal(() => planReactivation(base, { startDate: "2026-09-30" }))).toEqual({ kind: "invalid", field: "startDate" });
+        expect(refusal(() => planReactivation(base, { startDate: "2026-10-29" }))).toEqual({ kind: "invalid", field: "startDate" });
         expect(refusal(() => planReactivation(base, { startDate: "2026-11-27" }))).toEqual({ kind: "invalid", field: "startDate" });
         expect(refusal(() => planReactivation(base, {}))).toEqual({ kind: "invalid", field: "startDate" });
     });
@@ -65,10 +83,10 @@ describe("the reactivation rules (pure)", () => {
     });
 
     it("a one-time purchase: due on its start, a later day than the last one, and no billing period", () => {
-        const once = { ...base, subscriptionType: "one_time" as const, currentPeriod: null };
-        expect(reactivationInfo(once)).toMatchObject({ allowed: true, mode: "restart", earliestStartDate: "2026-10-02" });
+        const once = { ...base, subscriptionType: "one_time" as const, period: null };
+        expect(reactivationInfo(once)).toMatchObject({ allowed: true, mode: "restart", earliestStartDate: "2026-10-31" });
         expect(planReactivation(once, { startDate: "2026-11-10" })).toEqual({ kind: "restart", startDate: "2026-11-10", dueDate: "2026-11-10", billingPeriod: null });
-        expect(refusal(() => planReactivation(once, { startDate: "2026-10-01" }))).toEqual({ kind: "invalid", field: "startDate" });
+        expect(refusal(() => planReactivation(once, { startDate: "2026-10-30" }))).toEqual({ kind: "invalid", field: "startDate" });
         expect(refusal(() => planReactivation(once, { startDate: "2026-11-10", billingPeriod: "monthly" }))).toEqual({ kind: "invalid", field: "billingPeriod" });
     });
 
@@ -139,7 +157,9 @@ describe.skipIf(!local)("Story 11 against the database", () => {
 
         it("the detail says which start dates are accepted", async () => {
             const detail = await api.get(`/api/v1/subscriptions/${id}`).set("Cookie", u.cookie);
-            expect(detail.body.reactivation).toEqual({ allowed: true, mode: "restart", earliestStartDate: oldDue, latestStartDate: today });
+            // The later of the old due date and one month before today (so the new payment is not overdue at once).
+            const earliest = [oldDue, firstStartDueAfter(today, "monthly")].sort()[1];
+            expect(detail.body.reactivation).toEqual({ allowed: true, mode: "restart", earliestStartDate: earliest, latestStartDate: today });
         });
 
         it("FR-039, BR-013: the same record, active, new start date, cancellation date cleared, one new paid cycle", async () => {
@@ -257,11 +277,44 @@ describe.skipIf(!local)("Story 11 against the database", () => {
         });
     });
 
-    it("resume with a removed saved payment method still works (nothing is charged now)", async () => {
+    it("resume with a removed saved payment method is a 400 on paymentMethodId; choosing an active one works", async () => {
         const u = await person();
         const id = await cancelled(u, addDays(today, 10));
         await db.admin.query("UPDATE payment_methods SET is_active = false WHERE id = $1", [u.pm]);
-        expect((await reactivate(u, id, {})).status).toBe(200);
+        const refused = await reactivate(u, id, {});
+        expect(refused.status).toBe(400);
+        expect(refused.body.error.field).toBe("paymentMethodId");
+        expect((await row(id)).status).toBe("inactive");
+        const other = await addPaymentMethod(db, u.id, "apple_pay");
+        expect((await reactivate(u, id, { paymentMethodId: other })).status).toBe(200);
+    });
+
+    it("a restart whose first payment would already be overdue is a 400 on startDate", async () => {
+        const u = await person();
+        const id = await cancelled(u, addDays(today, -400));
+        const tooEarly = addDays(firstStartDueAfter(today, "monthly"), -1);
+        const res = await reactivate(u, id, { startDate: tooEarly });
+        expect(res.status).toBe(400);
+        expect(res.body.error.field).toBe("startDate");
+        expect((await row(id)).status).toBe("inactive");
+        const ok = await reactivate(u, id, { startDate: firstStartDueAfter(today, "monthly") });
+        expect(ok.status).toBe(200);
+        expect(ok.body.currentCycle.dueDate > today).toBe(true);
+    });
+
+    it("SEC-041: a key already used by another request on this subscription is a 409, not a false 'done'", async () => {
+        const u = await person();
+        const id = await cancelled(u, addDays(today, -10));
+        const key = crypto.randomUUID();
+        // As if an earlier renew had used this key.
+        await db.admin.query(
+            `INSERT INTO billing (subscription_id, user_id, amount, payment_method_id, status, due_date, paid_on, created_by, request_id, idempotency_key)
+             VALUES ($1, $2, 15.49, $3, 'due', $4, $5, 'user', 'req-test', $6)`,
+            [id, u.id, u.pm, addDays(today, -40), addDays(today, -70), key],
+        );
+        const res = await reactivate(u, id, { startDate: today }, key);
+        expect(res.status).toBe(409);
+        expect((await row(id)).status).toBe("inactive");
     });
 
     it.each([

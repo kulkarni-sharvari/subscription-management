@@ -20,6 +20,9 @@ export interface RateLimitConfig {
     // send real one-click requests for many users from a few shared addresses, and those must never
     // be throttled; guessing a signature is what the limit slows down.
     emailLinks: { limit: number; windowMs: number };
+    // Story 18, SEC-064: each account endpoint, per user.
+    deletionCode: { limit: number; windowMs: number };
+    deleteAccount: { limit: number; windowMs: number };
 }
 
 // Sized from a measurement against the real database, not guessed: one database round trip is
@@ -36,6 +39,8 @@ export const defaultRateLimits: RateLimitConfig = {
     jobAuthFailures: { limit: 5, windowMs: MINUTE },
     analytics: { limit: 20, windowMs: MINUTE },
     emailLinks: { limit: 30, windowMs: 15 * MINUTE },
+    deletionCode: { limit: 3, windowMs: HOUR },
+    deleteAccount: { limit: 3, windowMs: HOUR },
 };
 
 type Window = { limit: number; windowMs: number };
@@ -70,6 +75,8 @@ export function createRateLimiters(config: RateLimitConfig = defaultRateLimits) 
         jobAuthFailures: limiter(config.jobAuthFailures, byIp, { onlyFailures: true }),
         analytics: limiter(config.analytics, byUser),
         emailLinks: limiter(config.emailLinks, byIp, { onlyFailures: true }),
+        deletionCode: limiter(config.deletionCode, byUser),
+        deleteAccount: limiter(config.deleteAccount, byUser),
     };
 }
 

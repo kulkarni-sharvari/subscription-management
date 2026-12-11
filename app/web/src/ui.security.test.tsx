@@ -10,6 +10,7 @@ import SubscriptionDetail from './pages/SubscriptionDetail'
 import Analytics from './pages/Analytics'
 import Settings from './pages/Settings'
 import Unsubscribe from './pages/Unsubscribe'
+import AccountDeleted from './pages/AccountDeleted'
 
 const EVIL = '<img src=x onerror="window.__pwned=1">'
 const ID = '3f1c2b7e-8a53-4e0f-9d52-6b7c1f2a9e10'
@@ -35,6 +36,7 @@ const auth: AuthState = {
   register: async () => '',
   confirmEmail: async () => {},
   logout: async () => {},
+  accountDeleted: () => {},
 }
 
 // Answers every request with the given body and records the URLs asked for.
@@ -709,6 +711,43 @@ describe('Story 11: "Reactivate"', () => {
     await screen.findByText(/Reactivated/)
     expect(posts(calls)[0].body).toEqual({})
   })
+
+  it('a start date whose first payment would already be overdue (for the period chosen) is caught before sending', async () => {
+    const calls = fakeReactivateApi(sub())
+    show(`/subscriptions/${ID}`)
+    fireEvent.click(await screen.findByRole('button', { name: 'Reactivate' }))
+    await screen.findByRole('option', { name: 'Debit card' })
+    fireEvent.change(screen.getByLabelText('Start date'), { target: { value: '2026-10-01' } })
+    confirm()
+    expect(await screen.findByText(/the payment would already be overdue/)).toBeTruthy()
+    expect(posts(calls)).toHaveLength(0)
+    fireEvent.change(screen.getByLabelText('Billing period'), { target: { value: 'annually' } })
+    confirm()
+    await screen.findByText(/Reactivated/)
+    expect(posts(calls)[0].body).toEqual({ startDate: '2026-10-01', billingPeriod: 'annually' })
+  })
+
+  it('a resume retry that gets a 409 because the first call worked shows it as reactivated, not as an error', async () => {
+    const paidUp = sub({ currentCycle: { dueDate: '2026-12-20', status: 'paid' }, reactivation: { allowed: true, mode: 'resume', paidUntil: '2026-12-20' } })
+    let reactivated = false
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+        if (url.endsWith('/reactivate')) {
+          reactivated = true // the earlier attempt had already worked; this retry is refused
+          return json({ error: { code: 'CONFLICT', message: 'Only a cancelled subscription can be reactivated.' } }, 409)
+        }
+        if (url.includes('/payment-methods')) return json([{ id: 'p1', type: 'credit_card', isActive: true, createdAt: '' }])
+        return json(reactivated ? { ...paidUp, status: 'active', cancelledOn: null, reactivation: undefined, renewal: { allowed: false, reason: 'too_early', opensOn: '2026-12-15' } } : paidUp)
+      }),
+    )
+    show(`/subscriptions/${ID}`)
+    fireEvent.click(await screen.findByRole('button', { name: 'Reactivate' }))
+    confirm()
+    expect(await screen.findByText(/Reactivated/)).toBeTruthy()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
 })
 
 describe('an inactive subscription never shows a renewal date', () => {
@@ -836,6 +875,15 @@ describe('Story 12: managing payment methods in Settings', () => {
     expect(await screen.findByText(/at most 4 digits/)).toBeTruthy()
     expect(calls.filter((c) => c.method === 'POST')).toHaveLength(0)
 
+    // Full-width digits count as digits; invisible right-to-left overrides are refused.
+    fireEvent.change(screen.getByLabelText('Nickname (optional)'), { target: { value: 'Visa ４１１１１' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Add payment method' }))
+    expect(await screen.findByText(/at most 4 digits/)).toBeTruthy()
+    fireEvent.change(screen.getByLabelText('Nickname (optional)'), { target: { value: 'Visa ‮4321' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Add payment method' }))
+    expect(await screen.findByText(/characters that are not allowed/)).toBeTruthy()
+    expect(calls.filter((c) => c.method === 'POST')).toHaveLength(0)
+
     fireEvent.change(screen.getByLabelText('Nickname (optional)'), { target: { value: ' Amex 1005 ' } })
     fireEvent.change(screen.getByLabelText('Payment method type'), { target: { value: 'debit_card' } })
     fireEvent.click(screen.getByRole('button', { name: 'Add payment method' }))
@@ -861,5 +909,90 @@ describe('Story 12: managing payment methods in Settings', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Edit details' }))
     expect(await screen.findByRole('option', { name: 'Old card (Credit card) (current, removed)' })).toBeTruthy()
     expect(screen.getByRole('option', { name: 'Debit card' })).toBeTruthy()
+  })
+})
+
+describe('Story 18: deleting the account', () => {
+  type Call = { method: string; url: string; body?: unknown }
+  function fakeAccountApi(deleteStatus = 204) {
+    const calls: Call[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init: RequestInit = {}) => {
+        const method = init.method ?? 'GET'
+        calls.push({ method, url, body: init.body ? JSON.parse(String(init.body)) : undefined })
+        const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { 'Content-Type': 'application/json' } })
+        if (url.endsWith('/account/deletion-code')) return new Response(null, { status: 204 })
+        if (url.endsWith('/account/delete')) {
+          return deleteStatus === 204
+            ? new Response(null, { status: 204 })
+            : json({ error: { code: 'CODE_INVALID', message: 'This code is not valid. Ask for a new one.' } }, deleteStatus)
+        }
+        if (url.includes('/payment-methods')) return json([])
+        return json({ id: 'me', email: 'me@example.com', timeZone: 'UTC', monthlySummary: true, createdAt: '' })
+      }),
+    )
+    return calls
+  }
+  const accountDeleted = vi.fn()
+  const showSettings = () =>
+    render(
+      <AuthContext.Provider value={{ ...auth, accountDeleted }}>
+        <MemoryRouter initialEntries={['/settings']}>
+          <Routes>
+            <Route path="/settings" element={<Settings />} />
+            <Route path="/account-deleted" element={<AccountDeleted />} />
+          </Routes>
+        </MemoryRouter>
+      </AuthContext.Provider>,
+    )
+  const posts = (calls: Call[]) => calls.filter((c) => c.method === 'POST')
+
+  it('SEC-069: says it is permanent, what is deleted and what is kept, before anything is sent', async () => {
+    const calls = fakeAccountApi()
+    showSettings()
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete my account…' }))
+    expect(screen.getByText(/permanent and cannot be undone/)).toBeTruthy()
+    expect(screen.getByText(/your subscriptions, your payment methods/)).toBeTruthy()
+    expect(screen.getByText(/past payment records/)).toBeTruthy()
+    expect(screen.getByText(/backups for up to/)).toBeTruthy()
+    expect(posts(calls)).toHaveLength(0)
+  })
+
+  it('emails a code, then needs the 6 digits and DELETE typed exactly before the button works; then signs out and shows the deleted page', async () => {
+    accountDeleted.mockClear()
+    const calls = fakeAccountApi()
+    showSettings()
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete my account…' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Email me a code' }))
+    expect(await screen.findByText(/We emailed a 6-digit code to me@example.com/)).toBeTruthy()
+    expect(posts(calls)).toEqual([{ method: 'POST', url: '/api/v1/account/deletion-code', body: undefined }])
+
+    const button = () => screen.getByRole('button', { name: 'Permanently delete my account' }) as HTMLButtonElement
+    fireEvent.change(screen.getByLabelText('6-digit code'), { target: { value: '12a34 56' } })
+    expect((screen.getByLabelText('6-digit code') as HTMLInputElement).value).toBe('123456')
+    fireEvent.change(screen.getByLabelText('Type DELETE to confirm'), { target: { value: 'delete' } })
+    expect(button().disabled).toBe(true)
+    fireEvent.change(screen.getByLabelText('Type DELETE to confirm'), { target: { value: 'DELETE' } })
+    expect(button().disabled).toBe(false)
+    fireEvent.click(button())
+
+    expect(await screen.findByText('Your account was deleted')).toBeTruthy()
+    expect(posts(calls)[1]).toEqual({ method: 'POST', url: '/api/v1/account/delete', body: { confirmation: 'DELETE', code: '123456' } })
+    expect(accountDeleted).toHaveBeenCalledTimes(1)
+  })
+
+  it('a refused code shows the message and keeps the user signed in', async () => {
+    accountDeleted.mockClear()
+    fakeAccountApi(403)
+    showSettings()
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete my account…' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Email me a code' }))
+    fireEvent.change(await screen.findByLabelText('6-digit code'), { target: { value: '000000' } })
+    fireEvent.change(screen.getByLabelText('Type DELETE to confirm'), { target: { value: 'DELETE' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Permanently delete my account' }))
+    expect(await screen.findByText('This code is not valid. Ask for a new one.')).toBeTruthy()
+    expect(accountDeleted).not.toHaveBeenCalled()
+    expect(screen.queryByText('Your account was deleted')).toBeNull()
   })
 })

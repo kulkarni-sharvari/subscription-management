@@ -145,6 +145,12 @@ describe.skipIf(!local)("migrations: row-level security and grants (SEC-028, SEC
             }
         });
 
+        it("refuses to clear the request id or the idempotency key while the person's profile exists", async () => {
+            for (const set of ["request_id = NULL", "idempotency_key = 'forged'"]) {
+                expect(await asAdmin(`UPDATE billing SET ${set} WHERE subscription_id = $1`, [subA]), set).toMatch(/immutable/);
+            }
+        });
+
         it("refuses every delete", async () => {
             expect(await asAdmin("DELETE FROM billing WHERE subscription_id = $1", [subA])).toMatch(/cannot be deleted/);
         });
@@ -188,8 +194,10 @@ describe.skipIf(!local)("migrations: row-level security and grants (SEC-028, SEC
             );
             expect(gone.rows[0]).toEqual({ profiles: "0", subs: "0", methods: "0" });
 
-            const ledger = await db.admin.query("SELECT user_id, subscription_id, payment_method_id, amount, due_date FROM billing WHERE due_date = '2026-06-01'");
-            expect(ledger.rows).toEqual([{ user_id: null, subscription_id: null, payment_method_id: null, amount: "15.49", due_date: "2026-06-01" }]);
+            const ledger = await db.admin.query("SELECT user_id, subscription_id, payment_method_id, request_id, idempotency_key, amount, due_date FROM billing WHERE due_date = '2026-06-01'");
+            expect(ledger.rows).toEqual([
+                { user_id: null, subscription_id: null, payment_method_id: null, request_id: null, idempotency_key: null, amount: "15.49", due_date: "2026-06-01" },
+            ]);
 
             // Nobody else is touched.
             expect(await count(a.id, "billing")).toBe(1);

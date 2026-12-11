@@ -109,11 +109,13 @@ export const methodLabel = (m: { type: PaymentMethodType; nickname?: string | nu
   m.nickname ? `${m.nickname} (${PAYMENT_METHOD_LABEL[m.type]})` : PAYMENT_METHOD_LABEL[m.type]
 
 // Mirrors the API: optional, at most 40 characters, no control characters, at most 4 digits.
+// Same rules as the API: normalised (full-width digits count as digits), no control or invisible
+// formatting characters, at most 4 digits of any script.
 export function checkNickname(raw: string): string | undefined {
-  const value = raw.trim()
+  const value = raw.normalize('NFKC').trim()
   if (value.length > 40) return 'The nickname must be at most 40 characters'
-  if (hasControlCharacter(value)) return 'The nickname contains characters that are not allowed'
-  if (value.replace(/\D/g, '').length > 4) return 'A nickname can have at most 4 digits. Never enter a card number.'
+  if (/[\p{Cc}\p{Cf}]/u.test(value)) return 'The nickname contains characters that are not allowed'
+  if ((value.match(/\p{Nd}/gu) ?? []).length > 4) return 'A nickname can have at most 4 digits. Never enter a card number.'
 }
 
 export const listPaymentMethods = (activeOnly = true) => api.get<PaymentMethod[]>(`/payment-methods?activeOnly=${activeOnly}`)

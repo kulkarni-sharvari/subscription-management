@@ -18,6 +18,9 @@ import { createSubscriptionRepository } from "./repositories/subscriptionReposit
 import { createEmailService } from "./services/emailService.js";
 import { createNotificationService } from "./services/notificationService.js";
 import { createPaymentMethodService } from "./services/paymentMethodService.js";
+import { createAccountService } from "./services/accountService.js";
+import { createAuthAdmin } from "./services/authAdmin.js";
+import { createAccountRepository } from "./repositories/accountRepository.js";
 import { createSubscriptionService } from "./services/subscriptionService.js";
 import { createProfileService } from "./services/profileService.js";
 import { withUserContext } from "./db/pool.js";
@@ -31,11 +34,9 @@ const pool = createPool(env.DATABASE_URL);
 // connections that user requests need.
 const jobPool = createPool(env.JOB_DATABASE_URL, { max: 2 });
 const profiles = createProfileRepository(pool);
-const notifications = createNotificationService({
-    profiles,
-    email: createEmailService({ apiKey: env.RESEND_API_KEY, from: env.EMAIL_FROM }),
-    reserveSlot: (userId) => withUserContext(pool, userId, (client) => reserveEmailSlot(client, userId, EMAIL_DAILY_CAP)),
-});
+const email = createEmailService({ apiKey: env.RESEND_API_KEY, from: env.EMAIL_FROM });
+const reserveSlot = (userId: string) => withUserContext(pool, userId, (client) => reserveEmailSlot(client, userId, EMAIL_DAILY_CAP));
+const notifications = createNotificationService({ profiles, email, reserveSlot });
 // Secure cookies (HTTPS only) in production; plain http://localhost cannot carry them in development.
 const sessionCookies = createSessionCookies(env.NODE_ENV === "production");
 const app = createApp({
@@ -55,6 +56,14 @@ const app = createApp({
     subscriptionService: createSubscriptionService({
         subscriptions: createSubscriptionRepository(pool),
         notifications,
+    }),
+    accountService: createAccountService({
+        accounts: createAccountRepository(pool),
+        profiles,
+        email,
+        emailDailyCap: EMAIL_DAILY_CAP,
+        authAdmin: createAuthAdmin({ supabaseUrl: env.SUPABASE_URL, secretKey: env.SUPABASE_SECRET_KEY }),
+        codeSecret: env.DELETION_CODE_SECRET,
     }),
     analytics: createAnalyticsRepository(pool),
     limiters: createRateLimiters(),

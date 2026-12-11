@@ -5,15 +5,19 @@ import type { RateLimiters } from "../middleware/rateLimit.js";
 import type { PaymentMethodService } from "../services/paymentMethodService.js";
 import { parse } from "../validation.js";
 
-// Story 12: an optional label such as "Chase Visa". Trimmed; empty means none. No control
-// characters (they could forge log lines or email headers) and at most 4 digits in total, so a
-// card number can never be stored here, even typed in by mistake (the database checks the same).
+// Story 12: an optional label such as "Chase Visa". NFKC-normalised first (full-width "１２３４"
+// becomes "1234") and stored that way, then trimmed; empty means none. No control characters
+// (they could forge log lines or email headers), no invisible formatting characters (zero-width,
+// right-to-left overrides: they could disguise the label), and at most 4 digits of any script in
+// total, so a card number can never be stored here, even typed in by mistake. The database checks
+// the same for ASCII digits and normalised text (migration 012).
 const nickname = z
     .string()
+    .normalize("NFKC")
     .trim()
     .max(40, "The nickname must be at most 40 characters")
-    .regex(/^[^\p{Cc}]*$/u, "The nickname contains characters that are not allowed")
-    .refine((value) => value.replace(/\D/g, "").length <= 4, "A nickname can have at most 4 digits. Never enter a card number.")
+    .regex(/^[^\p{Cc}\p{Cf}]*$/u, "The nickname contains characters that are not allowed")
+    .refine((value) => (value.match(/\p{Nd}/gu) ?? []).length <= 4, "A nickname can have at most 4 digits. Never enter a card number.")
     .transform((value) => (value === "" ? null : value))
     .optional();
 

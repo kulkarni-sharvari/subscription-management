@@ -1,6 +1,7 @@
 import { lazy, Suspense } from 'react'
 import { Navigate, Route, Routes } from 'react-router'
 import { PublicOnly, RequireAuth } from './auth/RouteGuards'
+import AccountDeleted from './pages/AccountDeleted'
 import AddSubscription from './pages/AddSubscription'
 import ConfirmEmail from './pages/ConfirmEmail'
 import Home from './pages/Home'
@@ -25,6 +26,8 @@ function App() {
       <Route path="/auth/confirm" element={<ConfirmEmail />} />
       {/* Reached from the monthly email; works signed in or not, the link itself is signed. */}
       <Route path="/unsubscribe" element={<Unsubscribe />} />
+      {/* Story 18: shown after deleting the account, when there is no session any more. */}
+      <Route path="/account-deleted" element={<AccountDeleted />} />
       <Route element={<RequireAuth />}>
         <Route path="/" element={<Home />} />
         <Route path="/subscriptions/new" element={<AddSubscription />} />

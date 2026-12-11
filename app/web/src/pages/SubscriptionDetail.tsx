@@ -270,6 +270,10 @@ function ReactivateForm({ sub, info, onDone, onCancel }: { sub: Detail; info: Ex
       // no start date to check
     } else if (!isValidIsoDate(values.startDate)) e.startDate = 'Enter the start date'
     else if (values.startDate < earliest || values.startDate > latest) e.startDate = `The start date must be from ${earliest} to ${latest}`
+    // The first payment's due date must be after today (latest), or it would be overdue at once.
+    // The earliest date above is for the stored period; a shorter one chosen here moves it later.
+    else if (recurring && previewDueDate(values.startDate, values.billingPeriod) <= latest)
+      e.startDate = `With this billing period the start date must be later, or the payment would already be overdue`
     e.cost = checkCost(values.cost)
     return Object.fromEntries(Object.entries(e).filter(([, m]) => m)) as ReactivateErrors
   }
@@ -299,6 +303,12 @@ function ReactivateForm({ sub, info, onDone, onCancel }: { sub: Detail; info: Ex
     try {
       onDone(await reactivateSubscription(sub.id, body, key))
     } catch (err) {
+      // A resume records nothing to replay, so a retry after a lost response is a 409 even though
+      // the first call worked. Look again: if it is active now, show that instead of an error.
+      if (err instanceof ApiError && err.status === 409) {
+        const fresh = await getSubscription(sub.id).catch(() => null)
+        if (fresh && fresh.status !== 'inactive') return onDone(fresh)
+      }
       const { message, field } = toFormError(err)
       if (field && field in values) setErrors({ [field]: message })
       else setFormError(message)

@@ -73,6 +73,10 @@ describe.skipIf(!local)("Story 12 against the database", () => {
             ["more than 4 digits", "Visa 12345"],
             ["41 characters", "x".repeat(41)],
             ["a line break", "Visa\nBcc: x"],
+            ["full-width digits", "Visa \uFF14\uFF11\uFF11\uFF11\uFF11"],
+            ["Arabic-Indic digits", "Visa \u0664\u0661\u0661\u0661\u0661"],
+            ["a right-to-left override", "Visa \u202E4321"],
+            ["a zero-width space", "Vi\u200Bsa"],
         ])("a nickname with %s is a 400 on nickname, and nothing is stored", async (_label, value) => {
             const u = await person();
             const res = await add(u, { type: "credit_card", nickname: value });
@@ -81,9 +85,22 @@ describe.skipIf(!local)("Story 12 against the database", () => {
             expect((await list(u, "false")).body).toEqual([]);
         });
 
-        it("the database refuses card-like nicknames too (backstop)", async () => {
+        it("the nickname is stored NFKC-normalised: full-width letters and up to 4 full-width digits become plain ones", async () => {
             const u = await person();
-            expect(await errorOf(db, u.id, "INSERT INTO payment_methods (user_id, type, nickname) VALUES ($1, 'credit_card', '4111111111111111')", [u.id])).toMatch(/check constraint/);
+            const res = await add(u, { type: "credit_card", nickname: "\uFF36\uFF49\uFF53\uFF41 \uFF11\uFF12\uFF13\uFF14" });
+            expect(res.status).toBe(201);
+            expect(res.body.nickname).toBe("Visa 1234");
+        });
+
+        it.each([
+            ["a card number", "4111111111111111"],
+            ["full-width digits (not normalised)", "Visa \uFF14\uFF11\uFF11\uFF11\uFF11"],
+            ["a right-to-left override", "Visa \u202E4321"],
+            ["a zero-width space", "Vi\u200Bsa"],
+            ["a byte order mark", "\uFEFFVisa"],
+        ])("the database refuses a nickname with %s too (backstop)", async (_label, value) => {
+            const u = await person();
+            expect(await errorOf(db, u.id, "INSERT INTO payment_methods (user_id, type, nickname) VALUES ($1, 'credit_card', $2)", [u.id, value])).toMatch(/check constraint/);
         });
 
         it("SEC-030: isActive, userId or anything else cannot be sent", async () => {

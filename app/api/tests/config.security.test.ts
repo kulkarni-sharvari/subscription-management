@@ -21,6 +21,8 @@ const validEnv = {
     JOB_DATABASE_URL: "postgresql://job_runner.ref:other-secret-pw@host:5432/postgres",
     INTERNAL_JOB_SECRET: "x".repeat(43),
     EMAIL_LINK_SECRET: "y".repeat(43),
+    SUPABASE_SECRET_KEY: "sb_secret_test",
+    DELETION_CODE_SECRET: "z".repeat(43),
 };
 
 function sourceFiles(dir: string): string[] {
@@ -43,7 +45,7 @@ describe("SEC-019: configuration fails closed and never prints values", () => {
         expect(loadEnv(validEnv).PORT).toBe(4000);
     });
 
-    it.each(["DATABASE_URL", "SUPABASE_URL", "SUPABASE_PUBLISHABLE_KEY", "CORS_ORIGIN", "RESEND_API_KEY", "EMAIL_FROM", "JOB_DATABASE_URL", "INTERNAL_JOB_SECRET", "EMAIL_LINK_SECRET"])(
+    it.each(["DATABASE_URL", "SUPABASE_URL", "SUPABASE_PUBLISHABLE_KEY", "CORS_ORIGIN", "RESEND_API_KEY", "EMAIL_FROM", "JOB_DATABASE_URL", "INTERNAL_JOB_SECRET", "EMAIL_LINK_SECRET", "SUPABASE_SECRET_KEY", "DELETION_CODE_SECRET"])(
         "refuses to start without %s, and the error names the setting only",
         (name) => {
             const env: Record<string, string | undefined> = { ...validEnv, [name]: undefined };
@@ -59,6 +61,13 @@ describe("SEC-019: configuration fails closed and never prints values", () => {
     it("Story 10: refuses a short unsubscribe-link secret, or one equal to the job secret", () => {
         expect(() => loadEnv({ ...validEnv, EMAIL_LINK_SECRET: "y".repeat(42) })).toThrow("Invalid configuration: EMAIL_LINK_SECRET");
         expect(() => loadEnv({ ...validEnv, EMAIL_LINK_SECRET: "x".repeat(43) })).toThrow("Invalid configuration: EMAIL_LINK_SECRET");
+    });
+
+    it("Story 18: the deletion-code secret is long and different from the other secrets; the secret key is not the publishable one", () => {
+        expect(() => loadEnv({ ...validEnv, DELETION_CODE_SECRET: "z".repeat(42) })).toThrow("Invalid configuration: DELETION_CODE_SECRET");
+        expect(() => loadEnv({ ...validEnv, DELETION_CODE_SECRET: "y".repeat(43) })).toThrow("Invalid configuration: DELETION_CODE_SECRET");
+        expect(() => loadEnv({ ...validEnv, DELETION_CODE_SECRET: validEnv.INTERNAL_JOB_SECRET })).toThrow("Invalid configuration: DELETION_CODE_SECRET");
+        expect(() => loadEnv({ ...validEnv, SUPABASE_SECRET_KEY: validEnv.SUPABASE_PUBLISHABLE_KEY })).toThrow("Invalid configuration: SUPABASE_SECRET_KEY");
     });
 
     it("rejects a malformed proxy hop count and defaults to none", () => {

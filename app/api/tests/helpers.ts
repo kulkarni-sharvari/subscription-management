@@ -20,6 +20,8 @@ import { reserveEmailSlot } from "../src/repositories/notificationLogRepository.
 import { createPaymentMethodService } from "../src/services/paymentMethodService.js";
 import { createProfileService } from "../src/services/profileService.js";
 import { createSubscriptionService } from "../src/services/subscriptionService.js";
+import { createAccountService } from "../src/services/accountService.js";
+import { createAccountRepository } from "../src/repositories/accountRepository.js";
 import type { EmailMessage } from "../src/services/emailService.js";
 import type { Db } from "./dbHelpers.js";
 import { createSessionCookies } from "../src/session/cookies.js";
@@ -87,12 +89,15 @@ const unlimited = { limit: 1_000_000, windowMs: 60_000 };
 // Limits so high that tests never meet them by accident; rate-limit tests pass their own.
 export const NO_LIMITS: RateLimitConfig = {
     perUser: unlimited, writes: unlimited, login: unlimited, register: unlimited, session: unlimited, jobAuthFailures: unlimited, analytics: unlimited, emailLinks: unlimited,
+    deletionCode: unlimited, deleteAccount: unlimited,
 };
 
 // A job secret for tests: 43 characters, like 32 random bytes in base64url.
 export const JOB_SECRET = "test-job-secret-0123456789abcdefghijklmnopq";
 // Signs unsubscribe links in tests (Story 10).
 export const EMAIL_LINK_SECRET = "test-email-link-secret-0123456789abcdefghij";
+// Keys deletion-code hashes in tests (Story 18).
+export const DELETION_CODE_SECRET = "test-deletion-code-secret-0123456789abcdefg";
 
 interface BuildOptions {
     keys: TestKeys;
@@ -132,6 +137,7 @@ export function buildTestApp({ keys, production = false, authService, profileExi
         profileService: { getProfile, update: updateProfile },
         paymentMethodService,
         subscriptionService,
+        accountService: { requestCode: vi.fn(async () => {}), deleteAccount: vi.fn(async () => {}) },
         analytics: { spending: vi.fn(async () => ({}) as never) },
         limiters: createRateLimiters(limits),
         trustProxyHops: 0,
@@ -154,12 +160,16 @@ export function buildDbTestApp({
     limits = NO_LIMITS,
     sendEmail,
     now,
+    deleteAuthUser,
 }: {
     keys: TestKeys;
     db: Db;
     limits?: RateLimitConfig;
     sendEmail?: (m: EmailMessage) => Promise<void>;
     now?: () => Date;
+    // Story 18: what "delete the Supabase Auth user" does. By default it deletes the stand-in
+    // auth.users row as Supabase would, so the real cascade runs.
+    deleteAuthUser?: (userId: string) => Promise<void>;
 }) {
     const cookies = createSessionCookies(false);
     const profiles = createProfileRepository(db.app);
@@ -178,6 +188,14 @@ export function buildDbTestApp({
         subscriptionService: createSubscriptionService({
             subscriptions: createSubscriptionRepository(db.app),
             notifications,
+        }),
+        accountService: createAccountService({
+            accounts: createAccountRepository(db.app),
+            profiles,
+            email: { send: email },
+            emailDailyCap: EMAIL_DAILY_CAP,
+            authAdmin: { deleteUser: deleteAuthUser ?? (async (userId) => void (await db.admin.query("DELETE FROM auth.users WHERE id = $1", [userId]))) },
+            codeSecret: DELETION_CODE_SECRET,
         }),
         analytics: createAnalyticsRepository(db.app),
         limiters: createRateLimiters(limits),

@@ -7,6 +7,7 @@ import { errorHandler } from "./middleware/errorHandler.js";
 import type { RateLimiters } from "./middleware/rateLimit.js";
 import { requestId } from "./middleware/requestId.js";
 import { requireSameOrigin } from "./middleware/sameOrigin.js";
+import { createAccountRouter } from "./routes/account.js";
 import { createAuthRouter } from "./routes/auth.js";
 import { createInternalJobsRouter } from "./routes/internalJobs.js";
 import { createMeRouter, createUnsubscribeRouter } from "./routes/me.js";
@@ -15,6 +16,7 @@ import { createSubscriptionsRouter } from "./routes/subscriptions.js";
 import type { SendMonthlySummaryJob } from "./jobs/sendMonthlySummary.js";
 import type { SendRemindersJob } from "./jobs/sendReminders.js";
 import type { TransitionOverdueJob } from "./jobs/transitionOverdue.js";
+import type { AccountService } from "./services/accountService.js";
 import type { AuthService } from "./services/authService.js";
 import type { PaymentMethodService } from "./services/paymentMethodService.js";
 import type { ProfileService } from "./services/profileService.js";
@@ -32,6 +34,8 @@ export interface AppDeps {
     profileService: ProfileService;
     paymentMethodService: PaymentMethodService;
     subscriptionService: SubscriptionService;
+    // Story 18: account deletion.
+    accountService: AccountService;
     // Story 9: read-only spending analytics.
     analytics: Pick<AnalyticsRepository, "spending">;
     limiters: RateLimiters;
@@ -57,6 +61,7 @@ export function createApp({
     profileService,
     paymentMethodService,
     subscriptionService,
+    accountService,
     analytics,
     limiters,
     trustProxyHops,
@@ -106,6 +111,7 @@ export function createApp({
     api.use("/payment-methods", createPaymentMethodsRouter(paymentMethodService, limiters));
     api.use("/subscriptions", createSubscriptionsRouter(subscriptionService, limiters));
     api.use("/analytics", createAnalyticsRouter(analytics, limiters));
+    api.use("/account", createAccountRouter(accountService, sessionCookies, limiters));
     // The job routes sit before the user router and outside it: no cookie, no CSRF check, only the secret.
     app.use("/api/v1/internal/jobs", createInternalJobsRouter({ ...internalJobs, limiters }));
     // The unsubscribe link: also outside the user router (no session, no Origin), signed instead.

@@ -30,7 +30,16 @@ const configSchema = z.object({
   // Signs the unsubscribe link in the monthly summary email (Story 10). At least 32 random bytes
   // (43 characters in base64url), and different from INTERNAL_JOB_SECRET.
   EMAIL_LINK_SECRET: z.string().min(43),
-}).refine((env) => env.EMAIL_LINK_SECRET !== env.INTERNAL_JOB_SECRET, { path: ["EMAIL_LINK_SECRET"] });
+  // Story 18: Supabase's secret (service-role) key, used only to hard-delete a user's account
+  // (services/authAdmin.ts). The most powerful credential the API holds: server-side only.
+  SUPABASE_SECRET_KEY: z.string().min(1),
+  // Keys the hash of the account deletion code (SEC-070). At least 32 random bytes (43 characters
+  // in base64url), and different from the other two secrets.
+  DELETION_CODE_SECRET: z.string().min(43),
+})
+  .refine((env) => env.EMAIL_LINK_SECRET !== env.INTERNAL_JOB_SECRET, { path: ["EMAIL_LINK_SECRET"] })
+  .refine((env) => env.DELETION_CODE_SECRET !== env.INTERNAL_JOB_SECRET && env.DELETION_CODE_SECRET !== env.EMAIL_LINK_SECRET, { path: ["DELETION_CODE_SECRET"] })
+  .refine((env) => env.SUPABASE_SECRET_KEY !== env.SUPABASE_PUBLISHABLE_KEY, { path: ["SUPABASE_SECRET_KEY"] });
 
 export type Env = z.infer<typeof configSchema>;
 
