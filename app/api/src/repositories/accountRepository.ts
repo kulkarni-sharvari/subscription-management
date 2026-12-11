@@ -5,14 +5,11 @@ import { reserveEmailSlot } from "./notificationLogRepository.js";
 
 class EmailCapReached extends Error {}
 
-// Story 18: the deletion code rows (migration 011). Every query is the caller's own row, by
-// user_id and under row-level security.
+// Deletion code rows (Story 18, migration 011), always the caller's own row by user_id and RLS.
 export function createAccountRepository(pool: pg.Pool) {
     return {
-        // A new code replaces any earlier one, with a fresh expiry and no attempts or use. The
-        // expiry is set and checked by the database clock alone, so two clocks can never disagree.
-        // In the same transaction: at most CODES_PER_DAY codes per user per UTC day, and one slot
-        // of the daily email cap (SEC-048). If either is refused nothing is stored or counted.
+        // Replaces any earlier code; expiry uses only the database clock. Enforces CODES_PER_DAY and takes
+        // an email slot (SEC-048) in the same transaction, so a refusal stores nothing.
         async issueCode(userId: string, codeHash: string, ttlMs: number, emailCap: number): Promise<"issued" | "code_limit" | "email_cap"> {
             try {
                 return await withUserContext(pool, userId, async (client) => {
@@ -38,10 +35,8 @@ export function createAccountRepository(pool: pg.Pool) {
             }
         },
 
-        // Accepts the code once: true only if it exists, is unexpired, unused, has fewer than 5
-        // wrong attempts and matches. A match is marked used in the same transaction (the row is
-        // locked), so two requests with the same code cannot both pass. A wrong code counts an
-        // attempt. Every other outcome is the same `false`.
+        // Accepts a valid code once; the row lock stops two requests with the same code both passing.
+        // A wrong code counts an attempt; every failure is the same `false`.
         async consumeCode(userId: string, codeHash: string): Promise<boolean> {
             return withUserContext(pool, userId, async (client) => {
                 const { rows } = await client.query(
@@ -60,8 +55,7 @@ export function createAccountRepository(pool: pg.Pool) {
             });
         },
 
-        // The deletion failed after the code was accepted: make it usable again so the user can
-        // simply retry (FR-103). It still expires at its original time.
+        // Deletion failed after the code was accepted: make it usable again for a retry (FR-103), same expiry.
         async releaseCode(userId: string): Promise<void> {
             await withUserContext(pool, userId, (client) => client.query("UPDATE account_deletion_codes SET used_at = NULL WHERE user_id = $1", [userId]));
         },

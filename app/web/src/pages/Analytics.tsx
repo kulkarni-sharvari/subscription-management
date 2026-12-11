@@ -6,9 +6,8 @@ import { formatMoney, getSpending, isValidIsoDate, localToday, type SpendingRepo
 import { AppShell } from '../components/AppShell'
 import { FormField, SelectField } from '../components/FormField'
 
-// Story 9: spending analytics. "Paid in range" counts each payment on the day it was made, so a
-// range matches a bank statement for the same dates; "monthly cost" is today's run rate of the
-// active recurring subscriptions. Subscriptions that need action are listed apart, not counted.
+// Spending (Story 9). "Paid in range" counts payments on their day, to match a bank statement;
+// "monthly cost" is today's run rate. Subscriptions needing action are listed, not counted.
 
 type Preset = 'this_month' | 'last_3_months' | 'this_year' | 'last_12_months' | 'custom'
 const PRESET_LABEL: Record<Preset, string> = {
@@ -21,7 +20,7 @@ const PRESET_LABEL: Record<Preset, string> = {
 
 const pad = (n: number) => String(n).padStart(2, '0')
 const iso = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
-// The range a preset means today, in the user's own calendar.
+// In the user's own calendar.
 function presetRange(preset: Exclude<Preset, 'custom'>): { from: string; to: string } {
   const now = new Date()
   const to = localToday()
@@ -31,7 +30,7 @@ function presetRange(preset: Exclude<Preset, 'custom'>): { from: string; to: str
   return { from: iso(new Date(now.getFullYear() - 1, now.getMonth(), now.getDate() + 1)), to }
 }
 
-// The same limits as the API (SEC-038), checked first so the user sees why.
+// Mirrors the API limits (SEC-038) so the user sees why.
 function checkRange(from: string, to: string): string | undefined {
   if (!isValidIsoDate(from) || !isValidIsoDate(to)) return 'Enter both dates'
   if (from > to) return 'The start date must be on or before the end date'
@@ -42,8 +41,7 @@ function checkRange(from: string, to: string): string | undefined {
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 const monthLabel = (month: string) => `${MONTH_NAMES[Number(month.slice(5, 7)) - 1]} ${month.slice(0, 4)}`
 
-// One chart colour (single series per chart: no legend, the title names it). Validated against
-// the white surface with the dataviz palette checks; text stays in the ink colours, never this.
+// Single series per chart, so no legend; contrast-checked on white. Never use it for text.
 const SERIES = '#2a78d6'
 const INK_MUTED = '#475569'
 const GRID = '#e2e8f0'
@@ -58,8 +56,7 @@ function StatTile({ label, value, detail }: { label: string; value: string; deta
   )
 }
 
-// A chart with its table view: the table carries the same numbers in text, for screen readers,
-// copying, and anyone who cannot tell bar lengths apart.
+// The table repeats the numbers as text, for screen readers and copying.
 function ChartCard({ title, rows, columns, children }: { title: string; rows: Array<[string, string]>; columns: [string, string]; children: React.ReactNode }) {
   return (
     <section className="chart-card stack" aria-label={title}>
@@ -91,7 +88,7 @@ function ChartCard({ title, rows, columns, children }: { title: string; rows: Ar
 const money = (value: unknown) => formatMoney(Number(value))
 const tooltipStyle = { border: `1px solid ${GRID}`, borderRadius: 8, fontSize: 13 }
 
-// Horizontal bars for amounts per category: names read left to right, values labelled at the end.
+// Horizontal so category names read left to right.
 function CategoryBars({ data, valueKey }: { data: Array<{ category: string } & Record<string, number | string>>; valueKey: string }) {
   return (
     <ResponsiveContainer width="100%" height={Math.max(120, data.length * 40 + 30)}>
@@ -107,7 +104,7 @@ function CategoryBars({ data, valueKey }: { data: Array<{ category: string } & R
   )
 }
 
-// Each result remembers the range it is for; a result for another range means "still loading".
+// A result for another range means "still loading".
 type LoadState = { key: string } & ({ kind: 'loading' } | { kind: 'error'; message: string } | { kind: 'ready'; report: SpendingReport })
 
 export default function Analytics() {

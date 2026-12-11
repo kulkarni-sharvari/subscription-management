@@ -8,11 +8,11 @@ export type SubscriptionStatus = 'active' | 'active-unknown' | 'inactive'
 export interface PaymentMethod {
   id: string
   type: PaymentMethodType
-  // Optional label to tell two of the same type apart (Story 12).
+  // Tells two methods of the same type apart (Story 12).
   nickname: string | null
   isActive: boolean
   createdAt: string
-  // Subscriptions that are not inactive and use it.
+  // Non-inactive subscriptions using it.
   inUse: number
 }
 
@@ -35,21 +35,21 @@ export interface SubscriptionDetail extends Subscription {
   startDate: string
   createdAt: string
   updatedAt: string
-  // The day a cancellation was recorded (Story 7); null unless inactive.
+  // Null unless inactive (Story 7).
   cancelledOn: string | null
-  // What "I renewed" can do now (Story 6). Worked out by the API in the user's time zone.
+  // What "I renewed" can do now, computed in the user's time zone (Story 6).
   renewal?: RenewalInfo
   reactivation?: ReactivationInfo
 }
 
 export type ReactivationInfo =
   | { allowed: false; reason: 'not_inactive' }
-  // Still paid up: back to active on that paid cycle, with no new payment and no start date.
+  // Still paid up: reactivate on the paid cycle, no new payment or start date.
   | { allowed: true; mode: 'resume'; paidUntil: string }
-  // The paid period is over: a new start date (from earliest to today) and one new payment.
+  // Paid period over: new start date (earliest to today) and one new payment.
   | { allowed: true; mode: 'restart'; earliestStartDate: string; latestStartDate: string }
 
-// The start date only to restart; the rest only if it changed (everything else is reused).
+// startDate only on restart; other fields only if changed.
 export interface ReactivationRequest {
   startDate?: string
   cost?: number
@@ -59,10 +59,10 @@ export interface ReactivationRequest {
 
 export type RenewalInfo =
   | { allowed: false; reason: 'inactive' | 'one_time' | 'too_early'; opensOn?: string }
-  // missedDates: renewal dates already passed, oldest first. More than one: ask what happened.
+  // Passed renewal dates, oldest first; more than one means ask what happened.
   | { allowed: true; missedDates: string[]; nextDueIfPaidAll: string }
 
-// Only what changed is sent; the API works out the new cycles itself.
+// Only changed fields; the API works out the new cycles.
 export interface RenewalRequest {
   cost?: number
   paymentMethodId?: string
@@ -71,7 +71,7 @@ export interface RenewalRequest {
   restartDate?: string
 }
 
-// One page of a list. nextCursor is null on the last page; otherwise pass it back for the next one.
+// nextCursor is null on the last page.
 export interface SubscriptionPage {
   items: Subscription[]
   nextCursor: string | null
@@ -104,13 +104,12 @@ export const PERIOD_LABEL: Record<BillingPeriod, string> = {
   annually: 'Annually',
 }
 
-// "Chase Visa (Credit card)", or the type alone when there is no nickname. Rendered as text.
+// e.g. "Chase Visa (Credit card)"; rendered as text.
 export const methodLabel = (m: { type: PaymentMethodType; nickname?: string | null }) =>
   m.nickname ? `${m.nickname} (${PAYMENT_METHOD_LABEL[m.type]})` : PAYMENT_METHOD_LABEL[m.type]
 
-// Mirrors the API: optional, at most 40 characters, no control characters, at most 4 digits.
-// Same rules as the API: normalised (full-width digits count as digits), no control or invisible
-// formatting characters, at most 4 digits of any script.
+// Mirrors the API: NFKC-normalised so full-width digits count; the 4-digit cap keeps card
+// numbers out.
 export function checkNickname(raw: string): string | undefined {
   const value = raw.normalize('NFKC').trim()
   if (value.length > 40) return 'The nickname must be at most 40 characters'
@@ -121,7 +120,7 @@ export function checkNickname(raw: string): string | undefined {
 export const listPaymentMethods = (activeOnly = true) => api.get<PaymentMethod[]>(`/payment-methods?activeOnly=${activeOnly}`)
 export const createPaymentMethod = (type: PaymentMethodType, nickname?: string) =>
   api.post<PaymentMethod>('/payment-methods', nickname ? { type, nickname } : { type })
-// Story 12: a soft delete. Subscriptions that use it keep it.
+// Soft delete: subscriptions using it keep it (Story 12).
 export const deactivatePaymentMethod = (id: string) => api.post<PaymentMethod>(`/payment-methods/${encodeURIComponent(id)}/deactivate`)
 export function listSubscriptions(status: SubscriptionStatus, cursor?: string | null) {
   const query = new URLSearchParams({ status })
@@ -130,8 +129,8 @@ export function listSubscriptions(status: SubscriptionStatus, cursor?: string | 
 }
 export const getSubscription = (id: string) => api.get<SubscriptionDetail>(`/subscriptions/${encodeURIComponent(id)}`)
 export const createSubscription = (body: NewSubscription) => api.post<Subscription>('/subscriptions', body)
-// Story 8: only the fields that changed, plus the updatedAt the form was opened with. An empty
-// link clears it. A 409 means the subscription changed since (another tab, a renewal).
+// Changed fields plus the opening updatedAt; a 409 means it changed since (Story 8).
+// An empty link clears it.
 export interface SubscriptionEdit {
   expectedUpdatedAt: string
   name?: string
@@ -146,7 +145,7 @@ export interface SubscriptionEdit {
 export const updateSubscription = (id: string, body: SubscriptionEdit) =>
   api.patch<SubscriptionDetail>(`/subscriptions/${encodeURIComponent(id)}`, body)
 
-// Story 9: spending analytics for a date range (both days included).
+// Inclusive date range (Story 9).
 export interface SpendingReport {
   range: { from: string; to: string }
   paid: {
@@ -164,18 +163,17 @@ export interface SpendingReport {
 export const getSpending = (from: string, to: string) =>
   api.get<SpendingReport>(`/analytics/spending?${new URLSearchParams({ from, to })}`)
 
-// No body: the API records the cancellation date itself.
+// No body: the API records the cancellation date.
 export const cancelSubscription = (id: string) => api.post<SubscriptionDetail>(`/subscriptions/${encodeURIComponent(id)}/cancel`)
-// `key` is one UUID per renewal attempt, reused on a retry, so a double submit records once (SEC-041).
+// One idempotency key per attempt, reused on retry, so a double submit records once (SEC-041).
 export const renewSubscription = (id: string, body: RenewalRequest, key: string) =>
   api.post<SubscriptionDetail>(`/subscriptions/${encodeURIComponent(id)}/renew`, body, { 'Idempotency-Key': key })
-// Story 11. One key per attempt, reused on a retry, like renew (SEC-041).
+// Idempotent like renew (Story 11, SEC-041).
 export const reactivateSubscription = (id: string, body: ReactivationRequest, key: string) =>
   api.post<SubscriptionDetail>(`/subscriptions/${encodeURIComponent(id)}/reactivate`, body, { 'Idempotency-Key': key })
 
-// What the newest cycle's date means, for the detail page and the list. An inactive subscription
-// will not renew, so its date is never called a renewal: a paid cycle is "paid until", a one-time
-// purchase was "paid on", and a lapsed cycle (never paid) has no date worth showing (null).
+// Labels the newest cycle's date; inactive ones never say "renewal", and an unpaid lapse
+// shows no date (null).
 export function cycleDateLabel(sub: Subscription): { label: string; date: string } | null {
   const cycle = sub.currentCycle
   if (!cycle) return null
@@ -186,12 +184,11 @@ export function cycleDateLabel(sub: Subscription): { label: string; date: string
   return { label: sub.billingPeriod ? 'Next renewal' : 'Due', date: cycle.dueDate }
 }
 
-// One currency for the whole app (BR-011). Change it here if the account currency changes.
+// One currency for the whole app (BR-011).
 const money = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
 export const formatMoney = (value: number) => money.format(value)
 
-// Form checks shared by the add and edit forms. They mirror the API's rules so mistakes are
-// caught before a request is sent; the API checks everything again (this is not security).
+// Mirror the API's rules for early feedback; the API re-checks (not security).
 export const COST_PATTERN = /^\d{1,8}(\.\d{1,2})?$/
 const hasControlCharacter = (value: string) => /\p{Cc}/u.test(value)
 
@@ -222,14 +219,14 @@ export function checkCost(raw: string): string | undefined {
   if (Number(cost) <= 0) return 'The cost must be greater than 0'
 }
 
-// Today as YYYY-MM-DD in the user's own calendar (not UTC, which can be a day off in the evening).
+// Local date, not UTC, which can be a day off in the evening.
 export function localToday(): string {
   const now = new Date()
   const pad = (n: number) => String(n).padStart(2, '0')
   return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`
 }
 
-// Dates travel as plain YYYY-MM-DD text and are shown as written, so no time zone can move the day.
+// Formats the text as written, so no time zone can shift the day.
 const MONTHS_PER_PERIOD: Record<BillingPeriod, number> = { monthly: 1, '6_months': 6, annually: 12 }
 const daysInMonth = (year: number, month: number) => new Date(Date.UTC(year, month, 0)).getUTCDate()
 
@@ -240,8 +237,7 @@ export function isValidIsoDate(value: string): boolean {
   return month >= 1 && month <= 12 && day >= 1 && day <= daysInMonth(year, month)
 }
 
-// Only for the preview in the form. The API works out the real due date when the subscription is
-// saved (the same rule: start date plus one period, clamped to the end of a shorter month).
+// Form preview only; the API computes the real due date with the same rule.
 export function previewDueDate(startDate: string, period: BillingPeriod): string {
   const [year, month, day] = startDate.split('-').map(Number)
   const monthIndex = year * 12 + (month - 1) + MONTHS_PER_PERIOD[period]

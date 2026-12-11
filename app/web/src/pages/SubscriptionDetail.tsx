@@ -37,9 +37,8 @@ type DetailState =
   | { kind: 'error'; id: string; message: string }
   | { kind: 'ready'; id: string; subscription: Detail }
 
-// A stored link is shown as a link only if it is a web address. The API already refuses any other
-// kind, so this is a second check on the way out (SEC-035). noopener keeps the opened page from
-// reaching back to this one; noreferrer stops it learning where the visitor came from.
+// Only web addresses become links: a second check after the API's (SEC-035). noopener and
+// noreferrer stop the opened page reaching back or seeing the referrer.
 function SafeLink({ href }: { href: string | null }) {
   if (!href) return <span className="muted">Not set</span>
   if (!/^https?:\/\//i.test(href)) return <span>{href}</span>
@@ -59,12 +58,11 @@ interface RenewValues {
 }
 type RenewErrors = Partial<Record<keyof RenewValues, string>>
 
-// The "I renewed" form (Story 6). It asks "what happened?" only when more than one renewal date
-// has passed, and sends only what changed. The API checks everything again and works out the
-// new cycles itself; the dates shown here are a preview.
+// "I renewed" (Story 6): asks what happened only if several dates passed; dates shown are a
+// preview, the API computes the cycles.
 function RenewForm({ sub, missedDates, onDone, onCancel }: { sub: Detail; missedDates: string[]; onDone: (updated: Detail) => void; onCancel: () => void }) {
-  // One key per attempt, kept across retries: a double click or a retry after a network error
-  // records one renewal (SEC-041). Opening the form again starts a new attempt.
+  // One key per attempt, kept across retries, so a double click records once (SEC-041).
+  // Reopening the form starts a new attempt.
   const [key] = useState(() => crypto.randomUUID())
   const [values, setValues] = useState<RenewValues>({
     missed: '',
@@ -93,7 +91,7 @@ function RenewForm({ sub, missedDates, onDone, onCancel }: { sub: Detail; missed
     return Object.fromEntries(Object.entries(e).filter(([, m]) => m)) as RenewErrors
   }
 
-  // What the user will see after saving, before they confirm.
+  // Preview shown before confirming.
   const lastPaidOn = missedDates.at(-1) ?? sub.currentCycle?.dueDate
   let preview = ''
   if (values.missed === 'restarted') preview = isValidIsoDate(values.restartDate) ? 'Payments are recorded from the restart date; the time before it stays unpaid.' : ''
@@ -189,8 +187,8 @@ function RenewForm({ sub, missedDates, onDone, onCancel }: { sub: Detail; missed
   )
 }
 
-// "I cancelled" (Story 7): the confirmation step. If a cancellation link is saved it is offered
-// first: recording a cancellation here does not cancel anything with the provider.
+// "I cancelled" (Story 7): offers the saved cancellation link first, since recording it here
+// cancels nothing with the provider.
 function CancelConfirm({ sub, onDone, onBack }: { sub: Detail; onDone: (updated: Detail) => void; onBack: () => void }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -241,11 +239,8 @@ interface ReactivateValues {
 }
 type ReactivateErrors = Partial<Record<keyof ReactivateValues, string>>
 
-// "Reactivate" (Story 11). The same record comes back: name, category, links and auto-renew are
-// reused, and cost, period or payment method are sent only if they changed. Restart: the user
-// confirms a start date and one payment is recorded. Resume (still paid up): no start date and no
-// payment; changes apply from the next renewal. The API checks everything again; the dates shown
-// here are a preview.
+// "Reactivate" (Story 11): restart records a start date and one payment; resume (still paid up)
+// records neither. Only changed fields are sent; dates shown are a preview.
 function ReactivateForm({ sub, info, onDone, onCancel }: { sub: Detail; info: Extract<ReactivationInfo, { allowed: true }>; onDone: (u: Detail) => void; onCancel: () => void }) {
   const resume = info.mode === 'resume'
   const earliest = info.mode === 'restart' ? info.earliestStartDate : ''
@@ -267,11 +262,11 @@ function ReactivateForm({ sub, info, onDone, onCancel }: { sub: Detail; info: Ex
   function validate(): ReactivateErrors {
     const e: ReactivateErrors = {}
     if (resume) {
-      // no start date to check
+      // Resume: no start date to check.
     } else if (!isValidIsoDate(values.startDate)) e.startDate = 'Enter the start date'
     else if (values.startDate < earliest || values.startDate > latest) e.startDate = `The start date must be from ${earliest} to ${latest}`
-    // The first payment's due date must be after today (latest), or it would be overdue at once.
-    // The earliest date above is for the stored period; a shorter one chosen here moves it later.
+    // The first due date must be after today, or it is overdue at once; a shorter period than
+    // the stored one moves the earliest start later.
     else if (recurring && previewDueDate(values.startDate, values.billingPeriod) <= latest)
       e.startDate = `With this billing period the start date must be later, or the payment would already be overdue`
     e.cost = checkCost(values.cost)
@@ -303,8 +298,8 @@ function ReactivateForm({ sub, info, onDone, onCancel }: { sub: Detail; info: Ex
     try {
       onDone(await reactivateSubscription(sub.id, body, key))
     } catch (err) {
-      // A resume records nothing to replay, so a retry after a lost response is a 409 even though
-      // the first call worked. Look again: if it is active now, show that instead of an error.
+      // A retried resume gets a 409 even if the first call worked (nothing to replay): reload, and
+      // if it is active now, show that instead of an error.
       if (err instanceof ApiError && err.status === 409) {
         const fresh = await getSubscription(sub.id).catch(() => null)
         if (fresh && fresh.status !== 'inactive') return onDone(fresh)
@@ -372,7 +367,7 @@ function ReactivateForm({ sub, info, onDone, onCancel }: { sub: Detail; info: Ex
   )
 }
 
-// An inactive subscription offers only "Reactivate" (or says from when it can).
+// Inactive: only "Reactivate", or from when it can be.
 function InactiveActions({ sub, onReactivated }: { sub: Detail; onReactivated: (u: Detail) => void }) {
   const [open, setOpen] = useState(false)
   const info = sub.reactivation
@@ -389,8 +384,7 @@ function InactiveActions({ sub, onReactivated }: { sub: Detail; onReactivated: (
   )
 }
 
-// What the detail page offers: the explanation, then "I renewed" and "I cancelled" on one line,
-// right-aligned. Opening one replaces the line with its form.
+// Opening an action replaces the button row with its form.
 function Actions({ sub, onRenewed, onCancelled, onReactivated }: { sub: Detail; onRenewed: (u: Detail) => void; onCancelled: (u: Detail) => void; onReactivated: (u: Detail) => void }) {
   const [mode, setMode] = useState<'idle' | 'renewing' | 'cancelling'>('idle')
   if (sub.status === 'inactive') return <InactiveActions sub={sub} onReactivated={onReactivated} />
@@ -428,13 +422,12 @@ function Actions({ sub, onRenewed, onCancelled, onReactivated }: { sub: Detail; 
   )
 }
 
-// The payment methods a form may offer: the active ones, plus the current one even if it was
-// deactivated since (so the form never silently changes it).
+// Active methods plus the current one, even if removed, so the form never silently changes it.
 function useMethodChoices(sub: Detail): PaymentMethod[] {
   const [methods, setMethods] = useState<PaymentMethod[] | null>(null)
   useEffect(() => {
     let cancelled = false
-    // All of them, removed ones too: the current one is shown even if it was removed since.
+    // Include removed ones, to find the current method.
     listPaymentMethods(false)
       .then((list) => !cancelled && setMethods(list))
       .catch(() => !cancelled && setMethods([]))
@@ -459,9 +452,8 @@ interface EditValues {
 }
 type EditErrors = Partial<Record<keyof EditValues, string>>
 
-// Story 8: the details become inputs in place. Start date, next renewal and status are shown but
-// not editable (they change only through renew, cancel and the lapse). Only changed fields are
-// sent, with the updatedAt the form opened with, so a stale save is refused (409), not applied.
+// Inline edit (Story 8). Dates and status change only via renew, cancel or lapse; sending the
+// opening updatedAt makes a stale save fail with 409.
 function EditForm({ sub, onSaved, onDiscard, onReload }: { sub: Detail; onSaved: (u: Detail) => void; onDiscard: () => void; onReload: () => void }) {
   const initial: EditValues = {
     name: sub.name,
@@ -577,7 +569,6 @@ function EditForm({ sub, onSaved, onDiscard, onReload }: { sub: Detail; onSaved:
   )
 }
 
-// The newest cycle's date with what it means ("Next renewal", or "Paid until" once inactive).
 function CycleDate({ sub }: { sub: Detail }) {
   const shown = cycleDateLabel(sub)
   if (!shown) return null
@@ -589,7 +580,7 @@ function CycleDate({ sub }: { sub: Detail }) {
   )
 }
 
-// A pencil, drawn inline (no icon library). Hidden from screen readers: the button has a label.
+// Inline icon, hidden from screen readers: the button has the label.
 function PencilIcon() {
   return (
     <svg aria-hidden="true" viewBox="0 0 20 20" width="18" height="18" fill="currentColor">
@@ -603,7 +594,7 @@ export default function SubscriptionDetail() {
   const [state, setState] = useState<DetailState>({ kind: 'loading', id })
   const [notice, setNotice] = useState<string | null>(null)
   const [editing, setEditing] = useState(false)
-  // Bumped to load the subscription again (after a stale save).
+  // Bumped to reload after a stale save.
   const [loads, setLoads] = useState(0)
 
   useEffect(() => {

@@ -6,13 +6,12 @@ export function createProfileService(profiles: Pick<ProfileRepository, "findById
     return {
         async getProfile(userId: string) {
             const profile = await profiles.findById(userId);
-            // The auth middleware already confirmed the profile exists, so this only happens if
-            // the account is deleted between that check and this query.
+            // Only if the account was deleted after the auth middleware's check.
             if (!profile) throw new NotFoundError();
             return profile;
         },
 
-        // The values are validated by the route before they get here.
+        // Values are validated by the route.
         async update(userId: string, settings: ProfileSettings) {
             const profile = await profiles.update(userId, settings);
             if (!profile) throw new NotFoundError();

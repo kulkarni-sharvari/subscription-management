@@ -5,9 +5,8 @@ import { AppShell } from '../components/AppShell'
 import { DeleteAccountSection } from '../components/DeleteAccountSection'
 import { PaymentMethodsSection } from '../components/PaymentMethodsSection'
 
-// The user's own settings. Story 10: the monthly summary email can be turned off and on here (the
-// email's unsubscribe link only turns it off). Story 12: payment methods are managed here.
-// Story 18: the account can be deleted here.
+// Summary email on/off (Story 10; the email link only turns it off), payment methods (Story 12)
+// and account deletion (Story 18).
 export default function Settings() {
   const [monthlySummary, setMonthlySummary] = useState<boolean | null>(null)
   const [saving, setSaving] = useState(false)

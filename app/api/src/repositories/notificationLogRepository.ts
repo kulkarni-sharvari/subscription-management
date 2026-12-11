@@ -1,13 +1,10 @@
 import type pg from "pg";
 
-// The two notification tables (migrations/003_reminders.sql). Each function takes the client of
-// a transaction the caller already opened, so a log row or an email slot is kept only if the
-// whole unit (record, then send) succeeds; on a failed send the caller rolls it all back.
+// Notification tables (migration 003). Functions take the caller's transaction, so a failed send rolls back the log row and slot.
 
 export type NotificationType = "reminder_digest" | "escalation" | "status_changed" | "monthly_summary" | "import_summary";
 
-// Records a notification once. True if this call recorded it; false if it was already recorded,
-// which means it was already sent and must not be sent again (FR-051, NFR-041).
+// False means it was already recorded, so it was sent and must not be sent again (FR-051, NFR-041).
 export async function recordOnce(
     client: pg.PoolClient,
     entry: { userId: string; type: NotificationType; dedupKey: string; subscriptionId?: string },
@@ -22,8 +19,7 @@ export async function recordOnce(
     return rowCount === 1;
 }
 
-// Takes one of today's (UTC) email slots for a user. True if a slot was free; false if the user
-// already reached the cap (SEC-048). One statement, so two sends at once cannot both take the last slot.
+// Takes one of today's (UTC) email slots; false at the cap (SEC-048). One statement, so concurrent sends cannot share the last slot.
 export async function reserveEmailSlot(client: pg.PoolClient, userId: string, cap: number): Promise<boolean> {
     const { rowCount } = await client.query(
         `INSERT INTO email_daily_count AS e (user_id, day, sent)
@@ -35,7 +31,7 @@ export async function reserveEmailSlot(client: pg.PoolClient, userId: string, ca
     return rowCount === 1;
 }
 
-// Emails sent today (UTC) to all users together. Cross-user: only the job role can see every row.
+// Cross-user total for today (UTC); only the job role can see every row.
 export async function emailsSentTodayForAllUsers(db: Pick<pg.Pool, "query">): Promise<number> {
     const { rows } = await db.query(
         `SELECT COALESCE(SUM(sent), 0)::int AS total FROM email_daily_count WHERE day = (now() AT TIME ZONE 'UTC')::date`,

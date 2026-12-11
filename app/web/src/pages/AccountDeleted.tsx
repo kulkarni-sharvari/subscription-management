@@ -1,7 +1,7 @@
 import { Link } from 'react-router'
 import { AuthLayout } from '../components/AuthLayout'
 
-// Shown once the account is deleted (Story 18). Public: the session has already ended.
+// Public: the session has already ended (Story 18).
 export default function AccountDeleted() {
   return (
     <AuthLayout title="Your account was deleted">

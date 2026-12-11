@@ -11,7 +11,7 @@ import type { PaymentMethodType } from "./paymentMethodRepository.js";
 export type SubscriptionType = "recurring" | "one_time";
 export type SubscriptionStatus = "active" | "active-unknown" | "inactive";
 
-// What the caller supplies; the user id comes separately, from the verified token.
+// The user id is never part of the input; it comes from the verified token.
 export interface NewSubscription {
     name: string;
     category: string;
@@ -49,17 +49,15 @@ export interface SubscriptionDetail extends SubscriptionListItem {
     startDate: string;
     createdAt: Date;
     updatedAt: Date;
-    // The day the user recorded a cancellation (Story 7); null unless inactive.
+    // Null unless inactive (Story 7).
     cancelledOn: string | null;
-    // Whether "I renewed" applies now, and what it would record (Story 6). Set on reads of one
-    // subscription; absent right after creating one.
+    // "I renewed" eligibility (Story 6); set on single reads, absent right after create.
     renewal?: RenewalInfo;
-    // Whether "Reactivate" applies now and which start dates it accepts (Story 11). Only on an
-    // inactive subscription.
+    // "Reactivate" eligibility and allowed start dates (Story 11); only when inactive.
     reactivation?: ReactivationInfo;
 }
 
-// What an edit may change (Story 8, FR-030). Absent means unchanged; null clears a link.
+// Editable fields (Story 8, FR-030): absent means unchanged; null clears a link.
 export interface SubscriptionEdit {
     name?: string;
     category?: string;
@@ -71,7 +69,7 @@ export interface SubscriptionEdit {
     autoRenews?: boolean;
 }
 
-// Each editable field and its column. A fixed map: a request value never becomes SQL (SEC-033).
+// Fixed field-to-column map, so a request value never becomes SQL (SEC-033).
 const EDIT_COLUMNS: Record<keyof SubscriptionEdit, string> = {
     name: "name",
     category: "category",
@@ -83,7 +81,7 @@ const EDIT_COLUMNS: Record<keyof SubscriptionEdit, string> = {
     autoRenews: "auto_renews",
 };
 
-// What "I renewed" may change (Story 6). Both apply to the new cycles and going forward.
+// Changes "I renewed" may carry (Story 6); they apply going forward.
 export interface RenewalInput {
     cost?: number;
     paymentMethodId?: string;
@@ -91,7 +89,7 @@ export interface RenewalInput {
     choice: RenewalChoice;
 }
 
-// What reactivation takes (Story 11, BR-013). Everything else is reused from the record.
+// Everything not given is reused from the record (Story 11, BR-013).
 export interface ReactivationInput {
     // Required to restart; must be absent to resume (still paid up).
     startDate?: string;
@@ -102,26 +100,25 @@ export interface ReactivationInput {
 
 export interface ReactivationResult {
     subscription: SubscriptionDetail;
-    // The same Idempotency-Key was used before: nothing new was recorded (SEC-041).
+    // Idempotency-Key reused: nothing new recorded (SEC-041).
     replayed: boolean;
 }
 
 export interface RenewalResult {
     subscription: SubscriptionDetail;
-    // active-unknown -> active (an early renewal leaves it active and changes nothing visible).
+    // active-unknown -> active; false for an early renewal.
     statusChanged: boolean;
-    // The same Idempotency-Key was used before: nothing new was recorded (SEC-041).
+    // Idempotency-Key reused: nothing new recorded (SEC-041).
     replayed: boolean;
     // Paid cycles this request added.
     payments: number;
 }
 
-// The user's local date, from their stored time zone (UTC if it is somehow not a valid zone).
+// The user's local date; falls back to UTC if the stored zone is invalid.
 const localToday = (timeZone: string) => localDateAndHour(new Date(), isValidTimeZone(timeZone) ? timeZone : "UTC").date;
 
-// Where a page of the list stops: the sort key of its last row. Every sort ends with the id, so
-// the order is total (two rows never tie) and no row is skipped or repeated between pages.
-// "infinity" stands for "no billing cycle yet", which sorts last.
+// Keyset of a page's last row; sorts end with id so pages never skip or repeat a row.
+// "infinity" means no billing cycle yet and sorts last.
 export interface PageKey {
     due: string;
     name: string;
@@ -134,9 +131,8 @@ const cursorSchema = z.strictObject({
     id: z.uuid(),
 });
 
-// The cursor is opaque to the client (base64url of the key). It is not signed: a changed cursor
-// only moves the caller's own position in the caller's own rows, which the user_id filter and
-// row-level security still limit. It is validated strictly, and only ever passed as a parameter.
+// Unsigned on purpose: tampering only moves the caller within their own rows (user_id filter and RLS).
+// Decoded strictly and only ever used as query parameters.
 export function encodeCursor(key: PageKey): string {
     return Buffer.from(JSON.stringify(key)).toString("base64url");
 }
@@ -150,8 +146,7 @@ export function decodeCursor(text: string): PageKey | null {
     }
 }
 
-// Fixed SQL text per status, chosen from this map: a request value is never put into SQL (SEC-033).
-// "after" is the keyset condition for the next page; its values arrive as parameters from $4.
+// Fixed SQL per status, so a request value never becomes SQL (SEC-033); "after" values bind from $4.
 interface Sort {
     order: string;
     after: string;
@@ -169,13 +164,13 @@ const BY_NAME: Sort = {
 };
 const SORT: Record<SubscriptionStatus, Sort> = {
     active: BY_DUE,
-    "active-unknown": BY_DUE, // the oldest missed renewal first: the most urgent to deal with
+    "active-unknown": BY_DUE, // oldest missed renewal first: the most urgent
     inactive: BY_NAME,
 };
 
 const LIST_COLUMNS = `s.id, s.name, s.category, s.price, s.billing_period, s.subscription_type,
        s.status, s.auto_renews, p.id AS pm_id, p.type AS pm_type, p.nickname AS pm_nickname, c.due_date, c.status AS cycle_status`;
-// "Current cycle" is the newest billing row. The payment method join also matches user_id, so a row can never show another user's method.
+// Current cycle is the newest billing row; the payment method join also matches user_id so no other user's method shows.
 const FROM_SUBSCRIPTIONS = `FROM subscriptions s
        JOIN payment_methods p ON p.id = s.payment_method_id AND p.user_id = s.user_id
        LEFT JOIN LATERAL (
@@ -202,17 +197,16 @@ function toListItem(row: any): SubscriptionListItem {
 
 export interface SubscriptionPage {
     items: SubscriptionListItem[];
-    // Pass back as ?cursor= for the next page; null on the last page.
+    // Null on the last page.
     nextCursor: string | null;
 }
 
 export function createSubscriptionRepository(pool: pg.Pool) {
     return {
-        // Saves the subscription and its first billing row together: both or neither (FR-011, FR-044).
+        // Saves the subscription and its first billing row atomically (FR-011, FR-044).
         async createWithFirstBilling(userId: string, input: NewSubscription, cycle: FirstCycle): Promise<SubscriptionDetail> {
             return withUserContext(pool, userId, async (client) => {
-                // The payment method must be the caller's own and still active. A missing one and
-                // someone else's give the same answer, so ids of other users cannot be probed (SEC-031).
+                // Must be the caller's own active method; missing and foreign ids answer the same, so ids cannot be probed (SEC-031).
                 const method = await client.query(
                     "SELECT id, type, nickname FROM payment_methods WHERE id = $1 AND user_id = $2 AND is_active",
                     [input.paymentMethodId, userId],
@@ -239,7 +233,7 @@ export function createSubscriptionRepository(pool: pg.Pool) {
                     `INSERT INTO billing
                        (subscription_id, user_id, amount, payment_method_id, status, due_date, paid_on, created_by, request_id)
                      VALUES ($1, $2, $3, $4, 'paid', $5, $6, 'user', $7)`,
-                    // The first payment is made on the start date.
+                    // First payment is made on the start date.
                     [created.id, userId, input.cost.toFixed(2), input.paymentMethodId, cycle.dueDate, input.startDate, cycle.requestId],
                 );
 
@@ -264,8 +258,7 @@ export function createSubscriptionRepository(pool: pg.Pool) {
             });
         },
 
-        // One page of the caller's subscriptions with the given status. One extra row is read to
-        // learn whether another page exists.
+        // Reads one extra row to learn whether another page exists.
         async listByStatus(userId: string, status: SubscriptionStatus, page: { limit: number; after?: PageKey }): Promise<SubscriptionPage> {
             const sort = SORT[status];
             return withUserContext(pool, userId, async (client) => {
@@ -284,14 +277,13 @@ export function createSubscriptionRepository(pool: pg.Pool) {
             });
         },
 
-        // One of the caller's subscriptions, or null. Someone else's id and a missing id look the same.
+        // Another user's id and a missing id both return null.
         async findById(userId: string, id: string): Promise<SubscriptionDetail | null> {
             return withUserContext(pool, userId, (client) => selectDetail(client, userId, id));
         },
 
-        // Story 8, FR-030: plain edits. Never the status, the start date or the ledger. Optimistic
-        // concurrency: the caller sends the updatedAt it loaded, and a row changed since then (another
-        // tab, a renewal, the lapse job) is a 409 instead of being silently overwritten.
+        // Plain edits, never status, start date or ledger (Story 8, FR-030). Optimistic concurrency:
+        // a row changed since the caller's updatedAt is a 409, not silently overwritten.
         async update(userId: string, id: string, edit: SubscriptionEdit, expectedUpdatedAt: string): Promise<SubscriptionDetail> {
             return withUserContext(pool, userId, async (client) => {
                 const locked = await client.query(
@@ -301,7 +293,7 @@ export function createSubscriptionRepository(pool: pg.Pool) {
                 );
                 if (locked.rowCount !== 1) throw new NotFoundError();
                 if (!locked.rows[0].fresh) throw new ConflictError("This subscription changed since you opened it. Reload to see the latest.");
-                // BR-017: a one-time purchase has no billing period.
+                // A one-time purchase has no billing period (BR-017).
                 if (edit.billingPeriod !== undefined && locked.rows[0].subscription_type === "one_time") {
                     throw new ValidationError("A one-time purchase has no billing period", "billingPeriod");
                 }
@@ -318,10 +310,8 @@ export function createSubscriptionRepository(pool: pg.Pool) {
             });
         },
 
-        // Story 7, FR-032: "I cancelled". The subscription becomes inactive and is kept (BR-009);
-        // no billing row changes: a lapsed cycle stays due (unpaid), a current one stays paid.
-        // The row is locked, so a double click or a lapse at the same moment waits; the second
-        // click then finds it inactive (409) and nothing is sent twice.
+        // "I cancelled": inactive but kept, ledger untouched (Story 7, FR-032, BR-009).
+        // Row lock makes a concurrent double click or lapse wait; the second click gets a 409.
         async cancel(userId: string, id: string): Promise<SubscriptionDetail> {
             return withUserContext(pool, userId, async (client) => {
                 const locked = await client.query(
@@ -340,8 +330,7 @@ export function createSubscriptionRepository(pool: pg.Pool) {
             });
         },
 
-        // Story 6, FR-031: "I renewed". One transaction with the subscription row locked, so a
-        // double submit or a lapse running at the same moment waits and then sees the new state.
+        // "I renewed" (Story 6, FR-031); the row lock makes a double submit or concurrent lapse wait and see the new state.
         async renew(userId: string, id: string, input: RenewalInput, ctx: { requestId: string; idempotencyKey: string }): Promise<RenewalResult> {
             return withUserContext(pool, userId, async (client) => {
                 const locked = await client.query(
@@ -354,7 +343,7 @@ export function createSubscriptionRepository(pool: pg.Pool) {
                 if (locked.rowCount !== 1) throw new NotFoundError();
                 const sub = locked.rows[0];
 
-                // A repeated request (same key) gets the current state back and records nothing (SEC-041).
+                // Replayed key: return current state, record nothing (SEC-041).
                 const seen = await client.query("SELECT 1 FROM billing WHERE subscription_id = $1 AND idempotency_key = $2", [id, ctx.idempotencyKey]);
                 if (seen.rowCount === 1) {
                     return { subscription: (await selectDetail(client, userId, id))!, statusChanged: false, replayed: true, payments: 0 };
@@ -383,18 +372,17 @@ export function createSubscriptionRepository(pool: pg.Pool) {
                     throw err;
                 }
 
-                // A new payment method must be the caller's own and active, like on create.
+                // A new payment method must be the caller's own and active.
                 if (input.paymentMethodId !== undefined) {
                     const method = await client.query("SELECT 1 FROM payment_methods WHERE id = $1 AND user_id = $2 AND is_active", [input.paymentMethodId, userId]);
                     if (method.rowCount !== 1) throw new ValidationError("Choose one of your active payment methods", "paymentMethodId");
                 }
-                // What changed applies going forward: catch-up cycles keep the old values.
+                // Changes apply going forward; catch-up cycles keep the old values.
                 const price = input.cost !== undefined ? input.cost.toFixed(2) : sub.price;
                 const paymentMethodId = input.paymentMethodId ?? sub.payment_method_id;
 
-                // New rows only; earlier cycles, lapsed or not, are never touched (BR-005, BR-021).
-                // The key goes on the first row; UNIQUE (subscription_id, due_date) backs up a
-                // second request that carries a different key.
+                // Insert only, never touch earlier cycles (BR-005, BR-021). Key goes on the first row;
+                // UNIQUE (subscription_id, due_date) also blocks a repeat with a different key.
                 for (const [i, cycle] of plan.cycles.entries()) {
                     await client.query(
                         `INSERT INTO billing (subscription_id, user_id, amount, payment_method_id, status, due_date, paid_on, created_by, request_id, idempotency_key)
@@ -423,14 +411,8 @@ export function createSubscriptionRepository(pool: pg.Pool) {
             });
         },
 
-        // Story 11, FR-039, BR-013: "Reactivate". The same record comes back (name, category,
-        // links, auto-renew and, unless changed, cost, period and payment method are reused) and
-        // the cancellation date is cleared. Restart: a new start date and one new paid cycle.
-        // Resume (still paid up): no new cycle, the start date stays, and changed values apply
-        // from the next renewal. One transaction with the row locked, so a double submit records
-        // once (the others find it active: 409). A restart's key is stored on its billing row, so
-        // the same key again returns the current state (SEC-041); a resume creates nothing, so a
-        // repeat is a 409, like cancel.
+        // "Reactivate" the same record: restart adds one paid cycle, resume adds none (Story 11, FR-039, BR-013).
+        // Row lock means a double submit records once; only a restart's key can replay (SEC-041), a repeated resume is a 409.
         async reactivate(userId: string, id: string, input: ReactivationInput, ctx: { requestId: string; idempotencyKey: string }): Promise<ReactivationResult> {
             return withUserContext(pool, userId, async (client) => {
                 const locked = await client.query(
@@ -445,9 +427,7 @@ export function createSubscriptionRepository(pool: pg.Pool) {
 
                 const seen = await client.query("SELECT 1 FROM billing WHERE subscription_id = $1 AND idempotency_key = $2", [id, ctx.idempotencyKey]);
                 if (seen.rowCount === 1) {
-                    // The key was used before on this subscription. If that was a reactivation it is
-                    // active now: return it. If it is still cancelled the key belonged to another
-                    // request (a renew), so reusing it here is refused, not reported as done.
+                    // Key seen before: if still inactive it belonged to another request (a renew), so refuse it.
                     if (sub.status === "inactive") throw new ConflictError("This request key was already used for a different request. Try again.");
                     return { subscription: (await selectDetail(client, userId, id))!, replayed: true };
                 }
@@ -472,8 +452,7 @@ export function createSubscriptionRepository(pool: pg.Pool) {
                     throw err;
                 }
 
-                // The payment method must be the caller's own and active, whether new or stored, on a
-                // restart and a resume alike: an active subscription never points at a removed card.
+                // New or stored, the method must be active: an active subscription never points at a removed card.
                 const paymentMethodId = input.paymentMethodId ?? sub.payment_method_id;
                 const method = await client.query("SELECT 1 FROM payment_methods WHERE id = $1 AND user_id = $2 AND is_active", [paymentMethodId, userId]);
                 if (method.rowCount !== 1) {
@@ -494,8 +473,7 @@ export function createSubscriptionRepository(pool: pg.Pool) {
                     return { subscription: (await selectDetail(client, userId, id))!, replayed: false };
                 }
 
-                // One new row; earlier ones, lapsed or not, are never touched (BR-021). The gap
-                // since the cancellation stays unpaid. The payment is made on the start date.
+                // Insert only (BR-021); the gap since cancellation stays unpaid. Paid on the start date.
                 await client.query(
                     `INSERT INTO billing (subscription_id, user_id, amount, payment_method_id, status, due_date, paid_on, created_by, request_id, idempotency_key)
                      VALUES ($1, $2, $3, $4, 'paid', $5, $6, 'user', $7, $8)`,
@@ -516,8 +494,7 @@ export function createSubscriptionRepository(pool: pg.Pool) {
 
 export type SubscriptionRepository = ReturnType<typeof createSubscriptionRepository>;
 
-// One of the caller's subscriptions with what "I renewed" would do, or null. Someone else's id and
-// a missing id look the same. Runs inside the caller's user-context transaction.
+// Detail with renewal/reactivation info, or null for a missing or foreign id; runs in the caller's user context.
 async function selectDetail(client: pg.PoolClient, userId: string, id: string): Promise<SubscriptionDetail | null> {
     const { rows } = await client.query(
         `SELECT ${LIST_COLUMNS}, s.renewal_link, s.cancellation_link, s.start_date, s.created_at, s.updated_at, s.cancelled_on, u.time_zone
@@ -558,7 +535,6 @@ async function selectDetail(client: pg.PoolClient, userId: string, id: string): 
     };
 }
 
-// One subscription that may need a renewal reminder, with its owner's address and time zone.
 export interface ReminderCandidate {
     userId: string;
     email: string;
@@ -571,13 +547,11 @@ export interface ReminderCandidate {
     paymentMethodType: PaymentMethodType;
     paymentMethodNickname: string | null;
     dueDate: string;
-    // "active": renews on dueDate. "active-unknown": dueDate passed with nothing recorded (Story 5).
+    // "active-unknown": dueDate passed with nothing recorded (Story 5).
     status: "active" | "active-unknown";
 }
 
-// CROSS-USER, for the digest job only (run with the job_runner role, never app_user). Every
-// active recurring subscription whose current cycle is paid and due between the two dates, and
-// every active-unknown one whose current cycle lapsed (due), however long ago.
+// CROSS-USER, digest job only (job_runner, never app_user): paid cycles due in range plus every lapsed active-unknown one.
 export async function findReminderCandidatesForAllUsers(
     db: Pick<pg.Pool, "query">,
     dueFrom: string,
@@ -616,18 +590,16 @@ export async function findReminderCandidatesForAllUsers(
     }));
 }
 
-// A user who has at least one active recurring subscription whose current cycle is still paid
-// and was due on or before the given date. The overdue job works out per user (in their own
-// time zone) whether that date has really passed for them.
+// A user who may have a lapse; the job checks per user, in their time zone, whether the date has passed.
 export interface OverdueUser {
     userId: string;
     email: string;
     timeZone: string;
-    // The earliest such due date, so the job can skip users whose local date has not passed it yet.
+    // Lets the job skip users whose local date has not reached it yet.
     earliestDueDate: string;
 }
 
-// CROSS-USER, for the overdue job only (job_runner). Read-only: finds who might need a lapse.
+// CROSS-USER, overdue job only (job_runner); read-only.
 export async function findUsersWithOverdueForAllUsers(db: Pick<pg.Pool, "query">, dueOnOrBefore: string): Promise<OverdueUser[]> {
     const { rows } = await db.query(
         `SELECT p.id AS user_id, p.email, p.time_zone, MIN(c.due_date) AS earliest_due
@@ -647,7 +619,7 @@ export async function findUsersWithOverdueForAllUsers(db: Pick<pg.Pool, "query">
     return rows.map((row) => ({ userId: row.user_id, email: row.email, timeZone: row.time_zone, earliestDueDate: row.earliest_due }));
 }
 
-// One subscription that just lapsed, as shown in the status-change email.
+// As shown in the status-change email.
 export interface LapsedSubscription {
     subscriptionId: string;
     name: string;
@@ -657,11 +629,8 @@ export interface LapsedSubscription {
     renewalLink: string | null;
 }
 
-// FR-033, FR-045, BR-006: for one user, every active recurring subscription whose current cycle
-// is paid and due before `localToday` becomes active-unknown, and that cycle becomes due. One
-// statement inside the caller's transaction: the rows are locked first (FOR UPDATE), and the
-// conditions are checked again at that moment, so a renewal recorded at the same time wins and a
-// second run finds nothing left to do. Returns only the subscriptions this call changed.
+// Lapses a user's overdue paid cycles to active-unknown (FR-033, FR-045, BR-006). Rows are locked and rechecked
+// in one statement, so a concurrent renewal wins and a rerun is a no-op; returns only rows this call changed.
 export async function lapseOverdueForUser(client: pg.PoolClient, userId: string, localToday: string): Promise<LapsedSubscription[]> {
     const { rows } = await client.query(
         `WITH lapsed AS (

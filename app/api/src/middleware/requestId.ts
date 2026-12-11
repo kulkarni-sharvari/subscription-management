@@ -7,9 +7,8 @@ declare module "express-serve-static-core" {
     }
 }
 
-// Gives every request an id that is generated here, never taken from the client (SEC-043).
-// It is stored with the billing rows a request creates and returned in X-Request-Id, so one
-// request can be followed through the logs, the database and a support message.
+// Generated here, never taken from the client (SEC-043); stored on billing rows and returned in
+// X-Request-Id so a request can be traced through logs, database and support messages.
 export const requestId: RequestHandler = (req, res, next) => {
     req.requestId = randomUUID();
     res.setHeader("X-Request-Id", req.requestId);

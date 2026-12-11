@@ -1,19 +1,14 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 
-// Story 10: the one-click unsubscribe link in the monthly summary (RFC 8058). The link must work
-// without signing in, so it carries the user id and an HMAC-SHA256 signature of it, made with a
-// server secret (EMAIL_LINK_SECRET). Without the secret no one can make a valid link for another
-// user. The purpose and a version are signed too, so this signature can never be reused for any
-// other action, and changing the secret or the version invalidates every old link.
-// It has no expiry on purpose: mail providers expect an unsubscribe link to keep working, and the
-// only thing it can do is turn the monthly email off, which the user can undo in the app.
+// One-click unsubscribe link (Story 10, RFC 8058): HMAC of purpose+version+user id, so it works without sign-in
+// and cannot be reused elsewhere. No expiry on purpose: providers expect it to keep working and it is undoable.
 const PURPOSE = "monthly-summary-unsubscribe:v1:";
 
 export function unsubscribeToken(secret: string, userId: string): string {
     return createHmac("sha256", secret).update(PURPOSE + userId).digest("base64url");
 }
 
-// Compared in constant time, after checking the length, so the check leaks nothing.
+// Constant-time compare so timing leaks nothing.
 export function isValidUnsubscribeToken(secret: string, userId: string, token: string): boolean {
     const expected = Buffer.from(unsubscribeToken(secret, userId));
     const given = Buffer.from(token);

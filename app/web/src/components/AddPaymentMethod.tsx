@@ -3,8 +3,7 @@ import { toFormError } from '../api/client'
 import { checkNickname, createPaymentMethod, PAYMENT_METHOD_LABEL, type PaymentMethod, type PaymentMethodType } from '../api/subscriptions'
 import { FormField, SelectField } from './FormField'
 
-// Adding a payment method: a type and an optional nickname. No card numbers are ever stored; the
-// nickname refuses more than 4 digits (the API and the database check again).
+// No card numbers are stored: the nickname refuses more than 4 digits (API and DB re-check).
 export function AddPaymentMethod({ onAdded, onCancel }: { onAdded: (method: PaymentMethod) => void; onCancel?: () => void }) {
   const [type, setType] = useState<PaymentMethodType>('credit_card')
   const [nickname, setNickname] = useState('')

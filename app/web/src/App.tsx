@@ -11,8 +11,7 @@ import Settings from './pages/Settings'
 import SubscriptionDetail from './pages/SubscriptionDetail'
 import Unsubscribe from './pages/Unsubscribe'
 
-// The spending page carries the chart library (most of the app's size), so it is downloaded only
-// when someone opens it.
+// Lazy-loaded: the chart library is most of the bundle.
 const Analytics = lazy(() => import('./pages/Analytics'))
 
 function App() {
@@ -22,11 +21,11 @@ function App() {
         <Route path="/login" element={<Login />} />
         <Route path="/register" element={<Register />} />
       </Route>
-      {/* Reached from the email link; not guarded, because it signs the user in itself. */}
+      {/* Not guarded: the email link signs the user in itself. */}
       <Route path="/auth/confirm" element={<ConfirmEmail />} />
-      {/* Reached from the monthly email; works signed in or not, the link itself is signed. */}
+      {/* Not guarded: the email link is signed (Story 10). */}
       <Route path="/unsubscribe" element={<Unsubscribe />} />
-      {/* Story 18: shown after deleting the account, when there is no session any more. */}
+      {/* Not guarded: shown after account deletion, with no session (Story 18). */}
       <Route path="/account-deleted" element={<AccountDeleted />} />
       <Route element={<RequireAuth />}>
         <Route path="/" element={<Home />} />

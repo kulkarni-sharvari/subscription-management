@@ -11,10 +11,8 @@ export interface OverdueRunResult {
     failed: number;
 }
 
-// Story 5 (FR-033, FR-045, BR-006): a subscription whose renewal date has ended, in the user's
-// own time zone, with no renewal or cancellation recorded, becomes active-unknown and its current
-// cycle becomes due. Runs hourly as job_runner, so each user is handled in the first run after
-// their local midnight. It sends no email: the next 09:00 digest tells the user (sendReminders.ts).
+// Story 5 (FR-033, FR-045, BR-006): lapses subscriptions past their local renewal date to
+// active-unknown, hourly as job_runner. No email: the next 09:00 digest tells the user.
 export function createTransitionOverdueJob(deps: { pool: pg.Pool; now?: () => Date }) {
     const now = deps.now ?? (() => new Date());
 

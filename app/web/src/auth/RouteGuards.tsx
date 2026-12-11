@@ -1,8 +1,7 @@
 import { Navigate, Outlet } from 'react-router'
 import { useAuth } from './auth-context'
 
-// Wraps the routes that need a signed-in user. This is a convenience for the screen only:
-// the API still checks the session on every request, so it is not what protects the data.
+// UI convenience only; the API checks the session on every request.
 export function RequireAuth() {
   const { status } = useAuth()
   if (status === 'loading') return <p className="page-center muted">Loading…</p>
@@ -10,7 +9,7 @@ export function RequireAuth() {
   return <Outlet />
 }
 
-// Wraps login and register: someone who is already signed in has no reason to see them.
+// Keeps signed-in users away from login and register.
 export function PublicOnly() {
   const { status } = useAuth()
   if (status === 'loading') return <p className="page-center muted">Loading…</p>

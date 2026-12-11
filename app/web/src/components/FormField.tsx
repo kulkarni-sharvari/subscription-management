@@ -6,7 +6,7 @@ interface FormFieldProps extends InputHTMLAttributes<HTMLInputElement> {
   hint?: string
 }
 
-// A label, an input and its message, wired together for screen readers.
+// Wires label, input and message together for screen readers.
 export function FormField({ label, error, hint, ...inputProps }: FormFieldProps) {
   const id = useId()
   const messageId = `${id}-message`
@@ -44,7 +44,6 @@ interface SelectFieldProps extends SelectHTMLAttributes<HTMLSelectElement> {
   children: ReactNode
 }
 
-// Same as FormField, for a drop-down list.
 export function SelectField({ label, error, hint, children, ...selectProps }: SelectFieldProps) {
   const id = useId()
   const messageId = `${id}-message`

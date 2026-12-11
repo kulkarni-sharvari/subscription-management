@@ -1,10 +1,8 @@
 import { createClient } from "@supabase/supabase-js";
 
-// The one place the API uses Supabase's secret (service-role) key: hard-deleting a user (Story 18).
-// Kept apart from authService, which only ever uses the publishable key.
+// The only use of the service-role key, kept apart from authService: hard-deleting a user (Story 18).
 export interface AuthAdmin {
-    // Deletes the Supabase Auth user for good (not Supabase's soft delete). The database cascade
-    // that follows removes the user's data and de-identifies the ledger in one transaction.
+    // Hard delete; the database cascade removes the user's data and de-identifies the ledger.
     deleteUser(userId: string): Promise<void>;
 }
 
@@ -14,7 +12,7 @@ export function createAuthAdmin(config: { supabaseUrl: string; secretKey: string
     });
     return {
         async deleteUser(userId) {
-            // shouldSoftDelete = false: a hard delete (SEC-067).
+            // false = hard delete, not soft (SEC-067).
             const { error } = await admin.auth.admin.deleteUser(userId, false);
             if (error) throw new Error(`auth user delete failed: ${error.code ?? error.status ?? "unknown"}`);
         },

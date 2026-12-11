@@ -1,44 +1,41 @@
 import { addBillingPeriod, addDays, type BillingPeriod } from "./billingDates.js";
 
-// Story 11, FR-039, BR-013: the rules for bringing an inactive subscription back. 
+// Rules for reactivating an inactive subscription (Story 11, FR-039, BR-013).
 
 export type ReactivationInfo =
     | { allowed: false; reason: "not_inactive" }
-    // "resume": the last payment still covers time ahead (cancelled, then turned back on before the period ended). It goes back to active with that paid cycle: no new payment, no new start
-    // date, and the next renewal stays paidUntil. Recording a payment here would count the overlap twice.
+    // "resume": the last payment still covers time ahead, so it reuses that paid cycle; a new
+    // payment would count the overlap twice.
     | { allowed: true; mode: "resume"; paidUntil: string }
-    // "restart": the paid period is over. A new streak starts on a date the user confirms, from earliestStartDate to today (the user's calendar), with one new payment.
-    // For a recurring subscription earliestStartDate is also late enough that this payment's due date is after today, so the
-    // payment just recorded is never already overdue (the nightly job would mark it unpaid). It depends on the billing period.
+    // "restart": paid period is over; a new streak starts on a user-chosen date with one payment. For recurring,
+    // earliestStartDate keeps that payment's due date after today so the nightly job does not mark it unpaid.
     | { allowed: true; mode: "restart"; earliestStartDate: string; latestStartDate: string };
 
 export interface ReactivationState {
     status: "active" | "active-unknown" | "inactive";
     subscriptionType: "recurring" | "one_time";
-    // The newest billing row's due date (paid or lapsed); null if there is none.
+    // Newest billing row's due date; null if none.
     lastDue: string | null;
-    // The billing period the restart would use (null for a one-time purchase).
+    // Null for a one-time purchase.
     period: BillingPeriod | null;
     // The user's local date.
     today: string;
 }
 
-// A sanity floor matching the start date's validation range.
+// Matches the start date's validation floor.
 const FLOOR = "2000-01-01";
 
 export function reactivationInfo(s: ReactivationState): ReactivationInfo {
     if (s.status !== "inactive") return { allowed: false, reason: "not_inactive" };
-    // A recurring cycle pays up to its due date, so a new streak may start on that day.
-    // A one-time purchase is "due" on the day it was bought, so buying it again must be a later day.
+    // Recurring: a new streak may start on the last due date. One-time: it was "due" on purchase day, so a rebuy is a later day.
     const earliest = s.lastDue === null ? FLOOR : s.subscriptionType === "one_time" ? addDays(s.lastDue, 1) : s.lastDue;
-    // Only a cycle that is still running can be ahead of today, and a running cycle is paid (a cycle lapses to "due" only after its date has passed).
+    // Earliest date ahead of today means a still-running, paid cycle: resume it.
     if (earliest > s.today) return { allowed: true, mode: "resume", paidUntil: s.lastDue! };
     const notOverdue = s.period ? firstStartDueAfter(s.today, s.period) : earliest;
     return { allowed: true, mode: "restart", earliestStartDate: notOverdue > earliest ? notOverdue : earliest, latestStartDate: s.today };
 }
 
-// The earliest start date whose first due date (start + one period) is after today. At most a
-// year back, so the loop is short; addBillingPeriod never goes backwards as the start moves on.
+// Earliest start date whose first due date is after today; the loop runs at most a year back.
 export function firstStartDueAfter(today: string, period: BillingPeriod): string {
     let start = today;
     while (addBillingPeriod(addDays(start, -1), period) > today) start = addDays(start, -1);
@@ -66,7 +63,7 @@ export interface RestartPlan {
     billingPeriod: BillingPeriod | null;
 }
 
-// `period` in the state is the stored billing period; `input.billingPeriod` what the user chose, if anything.
+// Validates a reactivation request; `input.billingPeriod` overrides the stored period.
 export function planReactivation(
     s: ReactivationState,
     input: { startDate?: string; billingPeriod?: BillingPeriod },
@@ -77,12 +74,12 @@ export function planReactivation(
     }
     const period = s.subscriptionType === "recurring" ? (input.billingPeriod ?? s.period) : null;
     if (s.subscriptionType === "recurring" && !period) throw new Error("recurring subscription without a billing period");
-    // The allowed start dates depend on the period the restart will use.
+    // Allowed start dates depend on the period the restart will use.
     const info = reactivationInfo({ ...s, period });
     if (!info.allowed) throw new ReactivationRefused("conflict", "Only a cancelled subscription can be reactivated.");
 
     if (info.mode === "resume") {
-        // The current streak simply continues; a start date would only move a paid period.
+        // Resume continues the current streak, so a start date is refused.
         if (input.startDate !== undefined) {
             throw new ReactivationRefused("invalid", `It is still paid up to ${info.paidUntil}, so no start date is needed`, "startDate");
         }

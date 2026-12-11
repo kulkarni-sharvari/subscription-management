@@ -4,10 +4,8 @@ import { UnauthorizedError } from "../errors.js";
 
 const sha256 = (value: string) => createHash("sha256").update(value).digest();
 
-// Guards /api/v1/internal/jobs/*, which Supabase Cron calls (SEC-016). These routes never use the
-// user session: only the shared secret in X-Internal-Job-Secret counts. Both values are hashed to
-// the same length first, so the comparison takes the same time whatever the input (no timing leak
-// of how much of the secret was right), and its length is not revealed either.
+// Guards the Supabase Cron job routes with a shared secret, never the user session (SEC-016).
+// Hashing both values first makes the compare timing-safe and hides the secret's length.
 export function requireJobSecret(secret: string): RequestHandler {
     const expected = sha256(secret);
     return (req, _res, next) => {

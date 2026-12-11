@@ -7,7 +7,7 @@ interface AuthLayoutProps {
   footer?: ReactNode
 }
 
-// The centred card shared by every signed-out screen.
+// Shared card for the signed-out screens.
 export function AuthLayout({ title, children, footer }: AuthLayoutProps) {
   return (
     <main className="page-center">

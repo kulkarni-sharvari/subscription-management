@@ -5,12 +5,8 @@ import type { RateLimiters } from "../middleware/rateLimit.js";
 import type { PaymentMethodService } from "../services/paymentMethodService.js";
 import { parse } from "../validation.js";
 
-// Story 12: an optional label such as "Chase Visa". NFKC-normalised first (full-width "１２３４"
-// becomes "1234") and stored that way, then trimmed; empty means none. No control characters
-// (they could forge log lines or email headers), no invisible formatting characters (zero-width,
-// right-to-left overrides: they could disguise the label), and at most 4 digits of any script in
-// total, so a card number can never be stored here, even typed in by mistake. The database checks
-// the same for ASCII digits and normalised text (migration 012).
+// Story 12: optional label, NFKC-normalised. No control or invisible characters (log forgery, disguise)
+// and at most 4 digits, so a card number can never be stored (migration 012 checks it too).
 const nickname = z
     .string()
     .normalize("NFKC")

@@ -6,9 +6,8 @@ import { NotFoundError } from "../errors.js";
 import { requireJobSecret } from "../middleware/internalAuth.js";
 import type { RateLimiters } from "../middleware/rateLimit.js";
 
-// /api/v1/internal/jobs: called by Supabase Cron (or the `npm run job:*` scripts in development),
-// never by the browser. Mounted outside the user router, so no cookie, CSRF check or user limit
-// applies; the shared secret is the only way in. The answer is counts only, no personal data.
+// /api/v1/internal/jobs, called by Supabase Cron, never the browser: outside the user router, so the
+// shared secret is the only way in. Responses are counts only, no personal data.
 export function createInternalJobsRouter(deps: {
     secret: string;
     sendReminders: Pick<SendRemindersJob, "run">;
@@ -35,7 +34,7 @@ export function createInternalJobsRouter(deps: {
         res.json(await deps.sendMonthlySummary.run());
     });
 
-    // An unknown job, after a correct secret, is a 404 here rather than falling through to the user routes.
+    // Unknown job after a correct secret: 404 here, not a fall-through to the user routes.
     router.use((_req, _res, next) => next(new NotFoundError()));
     return router;
 }

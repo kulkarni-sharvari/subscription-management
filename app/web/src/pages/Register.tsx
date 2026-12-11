@@ -5,7 +5,7 @@ import { useAuth } from '../auth/auth-context'
 import { AuthLayout } from '../components/AuthLayout'
 import { FormField } from '../components/FormField'
 
-// Mirrors the server rule so the user gets instant feedback; the server still enforces it.
+// Mirrors the server rule for instant feedback; the server still enforces it.
 const MIN_PASSWORD_LENGTH = 14
 
 export default function Register() {

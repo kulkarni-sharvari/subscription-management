@@ -4,7 +4,7 @@ export function createPaymentMethodService(paymentMethods: PaymentMethodReposito
     return {
         create: (userId: string, type: PaymentMethodType, nickname: string | null) => paymentMethods.create(userId, type, nickname),
         list: (userId: string, activeOnly: boolean) => paymentMethods.list(userId, activeOnly),
-        // Story 12. No email: removing a method changes no subscription.
+        // No email: removing a method changes no subscription (Story 12).
         deactivate: (userId: string, id: string) => paymentMethods.deactivate(userId, id),
     };
 }

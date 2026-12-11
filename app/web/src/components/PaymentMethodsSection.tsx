@@ -5,9 +5,8 @@ import { AddPaymentMethod } from './AddPaymentMethod'
 
 const usedBy = (n: number) => (n === 0 ? 'Not used by any subscription' : n === 1 ? 'Used by 1 subscription' : `Used by ${n} subscriptions`)
 
-// Story 12: the user's payment methods, added and removed here. Removing one is a soft delete: it
-// is no longer offered when adding or changing a subscription, and the subscriptions and payments
-// that use it keep it.
+// Manages payment methods (Story 12). Removal is a soft delete: no longer offered, but existing
+// subscriptions and payments keep it.
 export function PaymentMethodsSection() {
   const [methods, setMethods] = useState<PaymentMethod[] | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)

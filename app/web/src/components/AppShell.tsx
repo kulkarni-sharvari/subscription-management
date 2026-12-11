@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 import { Link } from 'react-router'
 import { useAuth } from '../auth/auth-context'
 
-// The frame around every signed-in screen: the header with the account and sign-out, then the page.
+// Header and frame shared by every signed-in screen.
 export function AppShell({ children }: { children: ReactNode }) {
   const { user, logout } = useAuth()
   return (

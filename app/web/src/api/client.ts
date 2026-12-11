@@ -1,5 +1,4 @@
-// The only place the app calls the API. The session lives in httpOnly cookies that the browser
-// attaches by itself, so no token ever passes through this code.
+// The app's only API caller; the session is in httpOnly cookies, so no token passes through here.
 const BASE = '/api/v1'
 
 export class ApiError extends Error {
@@ -21,20 +20,20 @@ interface RequestOptions {
   headers?: Record<string, string>
 }
 
-// Told when a signed-in user's session can no longer be renewed (the AuthProvider listens).
+// Called when the session cannot be renewed; AuthProvider listens.
 let onSessionEnded: (() => void) | null = null
 export function setSessionEndedHandler(handler: (() => void) | null) {
   onSessionEnded = handler
 }
 
-// A request with no answer after this long is abandoned, so a hung API cannot freeze the page.
+// Abandons hung requests so the page cannot freeze.
 const REQUEST_TIMEOUT_MS = 10_000
 
 async function send(path: string, { method = 'GET', body, headers }: RequestOptions): Promise<Response> {
   try {
     return await fetch(`${BASE}${path}`, {
       method,
-      credentials: 'same-origin', // tells browser to add cookies.
+      credentials: 'same-origin', // send the session cookies
       headers: { ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), ...headers },
       body: body === undefined ? undefined : JSON.stringify(body),
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
@@ -47,7 +46,7 @@ async function send(path: string, { method = 'GET', body, headers }: RequestOpti
   }
 }
 
-// Expected failures arrive as { error: { code, message, field? } }; anything else becomes a generic error.
+// Expected failures are { error: { code, message, field? } }; anything else becomes a generic error.
 async function toApiError(res: Response): Promise<ApiError> {
   try {
     const { error } = await res.json()
@@ -57,8 +56,8 @@ async function toApiError(res: Response): Promise<ApiError> {
   }
 }
 
-// Several requests can hit an expired session at once; they share one refresh, because the
-// server rotates the refresh token and a second parallel refresh would fail.
+// Parallel requests share one refresh: the server rotates the refresh token, so a second
+// concurrent refresh would fail.
 let refreshing: Promise<boolean> | null = null
 function refreshSession(): Promise<boolean> {
   refreshing ??= send('/auth/refresh', { method: 'POST' })
@@ -73,8 +72,8 @@ function refreshSession(): Promise<boolean> {
 async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
   let res = await send(path, options)
 
-  // The 1-hour access token expired: renew it once and retry. The auth endpoints are excluded,
-  // because a 401 from them is an answer (wrong password), not an expired session.
+  // Expired access token: refresh once and retry. Not for auth endpoints, where a 401 means
+  // wrong credentials.
   if (res.status === 401 && !path.startsWith('/auth/')) {
     if (await refreshSession()) {
       res = await send(path, options)
@@ -93,7 +92,7 @@ export const api = {
   patch: <T>(path: string, body?: unknown) => request<T>(path, { method: 'PATCH', body }),
 }
 
-// What a form shows for any failure. Only ApiError messages are shown: they are written to be safe for users.
+// Only ApiError messages are shown; they are written to be safe for users.
 export function toFormError(err: unknown): { message: string; field?: string } {
   if (err instanceof ApiError) return { message: err.message, field: err.field }
   return { message: 'Something went wrong. Please try again.' }

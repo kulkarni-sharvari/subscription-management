@@ -2,12 +2,8 @@ import type pg from "pg";
 import { withUserContext } from "../db/pool.js";
 import type { BillingPeriod } from "../domain/billingDates.js";
 
-// Story 9 (FR-060 to FR-063): spending analytics, always for one user. Two different questions, answered separately:
-// - "Paid in range": the billing ledger's actual amounts, counted on the day each payment was made
-//   (paid_on). Every billing row is a confirmed payment (BR-012), lapsed or not.
-// - "Monthly cost": what the active recurring subscriptions cost per month right now, each price
-//   converted to a monthly figure (FR-063). active-unknown ones are left out of it and listed
-//   separately as pending reconciliation (Story 5, Story 9).
+// Spending analytics for one user (Story 9, FR-060 to FR-063). "Paid in range" sums ledger rows by paid_on (BR-012);
+// "monthly cost" is active recurring prices per month (FR-063), with active-unknown listed apart (Story 5).
 
 const MONTHS: Record<BillingPeriod, number> = { monthly: 1, "6_months": 6, annually: 12 };
 
@@ -30,10 +26,10 @@ export interface SpendingReport {
     pendingReconciliation: Array<{ id: string; name: string; category: string; renewalDate: string | null; monthlyCost: number }>;
 }
 
-// Money is added up in whole cents, so 0.1 + 0.2 never shows as 0.30000000000000004.
+// Sum in whole cents to avoid float drift.
 const cents = (amount: string | number) => Math.round(Number(amount) * 100);
 const toMoney = (c: number) => Math.round(c) / 100;
-// Largest first, then by name, so the order is stable.
+// Largest first, then by name, for a stable order.
 const byAmount = <T extends { category: string }>(key: keyof T) => (a: T, b: T) => (b[key] as number) - (a[key] as number) || a.category.localeCompare(b.category);
 
 export function createAnalyticsRepository(pool: pg.Pool) {
@@ -44,8 +40,7 @@ export function createAnalyticsRepository(pool: pg.Pool) {
     };
 }
 
-// The report for one user, on a client the caller opened: the API's (as that user, under RLS) or
-// the monthly job's (job_runner). Every query filters by the user id either way.
+// Shared by the API (under RLS) and the monthly job (job_runner), so every query filters by user id.
 export async function spendingReport(client: pg.PoolClient, userId: string, from: string, to: string): Promise<SpendingReport> {
     const paidRows = (
         await client.query(
@@ -78,7 +73,6 @@ export async function spendingReport(client: pg.PoolClient, userId: string, from
         await client.query("SELECT status, COUNT(*)::int AS n FROM subscriptions WHERE user_id = $1 GROUP BY status", [userId])
     ).rows;
 
-    // Paid in range.
     const byCategory = new Map<string, { total: number; payments: number }>();
     const byMonth = new Map<string, number>();
     const recurring = { total: 0, payments: 0 };
@@ -93,7 +87,6 @@ export async function spendingReport(client: pg.PoolClient, userId: string, from
         kind.payments += row.payments;
     }
 
-    // Monthly cost of the active ones; active-unknown listed apart.
     const monthlyByCategory = new Map<string, number>();
     let monthlyTotal = 0;
     let activeCount = 0;

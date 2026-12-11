@@ -7,8 +7,7 @@ import type { RateLimiters } from "../middleware/rateLimit.js";
 import type { ProfileService } from "../services/profileService.js";
 import { parse } from "../validation.js";
 
-// Only the time zone (Story 4) and the monthly summary choice (Story 10) can be changed. Strict: the
-// email or id can never be sent this way.
+// Only the time zone (Story 4) and monthly summary (Story 10) are editable; strict, so email or id can never be sent.
 const patchBody = z
     .strictObject({
         timeZone: z.string("Enter a time zone").refine(isValidTimeZone, "Unknown time zone").optional(),
@@ -22,8 +21,7 @@ const unsubscribeQuery = z.strictObject({
     t: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
 });
 
-// GET /api/v1/me: the signed-in user's own profile. HTTP layer only: read the request, call one
-// service function, shape the response.
+// GET /api/v1/me: the signed-in user's own profile.
 export function createMeRouter(profileService: ProfileService, limiters: RateLimiters) {
     const router = Router();
 
@@ -34,8 +32,7 @@ export function createMeRouter(profileService: ProfileService, limiters: RateLim
         res.json(await profileService.getProfile(userId));
     });
 
-    // PATCH /api/v1/me: the browser reports the user's time zone, so reminders use their calendar;
-    // the settings switch turns the monthly summary on or off.
+    // PATCH /api/v1/me: the browser's time zone (for reminders) and the monthly summary switch.
     router.patch("/", limiters.writes, async (req, res) => {
         const userId = req.userId;
         if (!userId) throw new UnauthorizedError();
@@ -45,10 +42,8 @@ export function createMeRouter(profileService: ProfileService, limiters: RateLim
     return router;
 }
 
-// POST /api/v1/email/unsubscribe?u=&t= (Story 10): turns the monthly summary off without signing in.
-// Mail apps POST here from their own servers (List-Unsubscribe-Post), with no cookie or Origin, so
-// it sits outside the session and CSRF checks; the signature is what authorises it, and it can
-// only switch this one email off. GET is not answered: link scanners must not unsubscribe anyone.
+// One-click unsubscribe (Story 10, RFC 8058): mail servers POST with no cookie or Origin, so the
+// signature authorises it, for this one email only. No GET: link scanners must not unsubscribe anyone.
 export function createUnsubscribeRouter(profileService: ProfileService, limiters: RateLimiters, linkSecret: string) {
     const router = Router();
     router.post("/unsubscribe", limiters.emailLinks, async (req, res) => {
@@ -63,7 +58,7 @@ export function createUnsubscribeRouter(profileService: ProfileService, limiters
         await profileService.update(result.data.u, { monthlySummary: false }).catch((err: unknown) => {
             if (!(err instanceof NotFoundError)) throw err;
         });
-        // An audit record of the change: who and which request, not the signature.
+        // Audit record: who and which request, never the signature.
         console.info("monthly summary unsubscribed", { requestId: req.requestId, userId: result.data.u });
         res.json({ unsubscribed: true });
     });

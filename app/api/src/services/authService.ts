@@ -3,21 +3,18 @@ import { AppError, UnauthorizedError, ValidationError } from "../errors.js";
 import type { AuthSession } from "../session/cookies.js";
 
 export interface AuthService {
-    // Always completes the same way for a new and an already-registered email (SEC-024).
+    // Same outcome for new and already-registered emails (SEC-024).
     register(email: string, password: string): Promise<void>;
     login(email: string, password: string): Promise<AuthSession>;
-    // Completes sign-up from the link in the confirmation email.
     confirmEmail(tokenHash: string): Promise<AuthSession>;
     refresh(refreshToken: string): Promise<AuthSession>;
-    // Revokes the session at Supabase so its refresh token stops working (SEC-022).
+    // Revokes the session so its refresh token stops working (SEC-022).
     logout(session: { accessToken: string; refreshToken: string }): Promise<void>;
 }
 
-// The browser never talks to Supabase Auth: this service does, on its behalf. It uses the
-// publishable key (the same key a browser app would use), never the service-role key.
+// Talks to Supabase Auth for the browser, using only the publishable key (never service-role).
 export function createAuthService(config: { supabaseUrl: string; publishableKey: string }): AuthService {
-    // A new client for every call: a client holds the signed-in user's session in memory, so a
-    // shared one would mix up users who sign in at the same time.
+    // A client per call: clients hold a session in memory, so a shared one would mix up concurrent users.
     const newClient = () =>
         createClient(config.supabaseUrl, config.publishableKey, {
             auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
@@ -36,7 +33,7 @@ export function createAuthService(config: { supabaseUrl: string; publishableKey:
                 if (error.code === "invalid_credentials") {
                     throw new AppError(401, "INVALID_CREDENTIALS", "Invalid email or password");
                 }
-                // Only reachable with the correct password, so it tells an attacker nothing.
+                // Only reachable with the correct password, so it reveals nothing to an attacker.
                 if (error.code === "email_not_confirmed") {
                     throw new AppError(403, "EMAIL_NOT_CONFIRMED", "Confirm your email address before signing in");
                 }
@@ -66,7 +63,7 @@ export function createAuthService(config: { supabaseUrl: string; publishableKey:
                 refresh_token: refreshToken,
             });
             if (sessionError) throw sessionError;
-            // "local" ends this browser's session only, not the user's sessions on other devices.
+            // "local" ends this session only, not the user's other devices.
             const { error } = await client.auth.signOut({ scope: "local" });
             if (error) throw error;
         },
@@ -82,8 +79,7 @@ function toAuthSession(session: Session | null): AuthSession {
     };
 }
 
-// Turns the Supabase errors a user can cause into safe, documented API errors.
-// Anything else is returned as is and becomes the generic 500 (details logged, never sent).
+// Maps user-caused Supabase errors to API errors; anything else becomes the generic 500.
 function mapError(error: AuthError): Error {
     if (error.code === "weak_password") return new ValidationError("Password is too weak", "password");
     if (error.code === "email_address_invalid") return new ValidationError("Enter a valid email address", "email");

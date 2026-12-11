@@ -7,20 +7,17 @@ import { emailsSentTodayForAllUsers, recordOnce } from "../repositories/notifica
 import { findReminderCandidatesForAllUsers, type ReminderCandidate } from "../repositories/subscriptionRepository.js";
 import type { NotificationService } from "../services/notificationService.js";
 
-// Reminders go out from this hour of the user's own morning. The job runs every hour, so each user
-// gets their digest in the first run at or after 09:00 their time (or a later run that day, if one is missed).
+// Local hour from which digests go out; the job runs hourly, so the first run at or after it sends.
 export const SEND_HOUR = 9;
 // A subscription is in the digest on each of the 5 days before it renews (FR-050).
 export const FIRST_REMINDER_DAYS = 5;
-// A subscription left in "Needs action" brings a digest the morning after its renewal date and
-// every this-many days after that (FR-053, BR-018), even when nothing renews soon.
+// "Needs action" digest the day after the renewal date, then every this-many days (FR-053, BR-018).
 export const NEEDS_ACTION_EVERY_DAYS = 3;
 // Resend's free plan sends at most 100 emails a day; a warning is logged at 80% (SEC-048).
 export const PROVIDER_DAILY_LIMIT = 100;
 
 export interface ReminderRunResult {
-    // Users who get a digest today: something renews in 1 to 5 days (their calendar), or it is
-    // a "Needs action" day for something whose renewal date passed.
+    // Something renews in 1 to 5 days (local calendar), or it is a "Needs action" day.
     usersDue: number;
     sent: number;
     // Already sent a digest today (an earlier run, or a retry).
@@ -33,11 +30,8 @@ export interface ReminderRunResult {
 
 class CapReached extends Error {}
 
-// The daily digest: at most one email per user per local day, from 09:00 their
-// time, with two sections. "Renews soon": every active recurring subscription renewing in 1 to 5 days (FR-050, BR-007). "Needs action": every active-unknown one whose renewal date passed
-// (BR-008, FR-053). A digest goes out when something renews soon, or on the day after a lapse
-// and every 3 days after that; whenever one goes out, it lists everything that needs action.
-// Runs as job_runner.
+// Daily digest, at most one per user per local day from 09:00, run as job_runner: "Renews soon"
+// (FR-050, BR-007) and "Needs action" (BR-008, FR-053), sent on a renews-soon or needs-action day.
 export function createSendRemindersJob(deps: {
     pool: pg.Pool;
     notifications: Pick<NotificationService, "renewalDigest">;
@@ -49,8 +43,7 @@ export function createSendRemindersJob(deps: {
         async run(): Promise<ReminderRunResult> {
             const moment = now();
             const utcToday = moment.toISOString().slice(0, 10);
-            // Every time zone's "today" lies within one day of UTC's, so this window covers any
-            // renewal 1 to 5 days away for every user. The exact days are worked out per user below.
+            // Every zone's today is within a day of UTC's, so this window covers all users; exact days are per user below.
             const candidates = await findReminderCandidatesForAllUsers(deps.pool, utcToday, addDays(utcToday, FIRST_REMINDER_DAYS + 1));
 
             const byUser = new Map<string, ReminderCandidate[]>();
@@ -101,9 +94,7 @@ export function createSendRemindersJob(deps: {
                     continue;
                 }
 
-                // One transaction per user: record "digest sent for this local day", then send. If the
-                // send fails or the cap is reached, the record is rolled back and a later run retries.
-                // A failure for one user never stops the others.
+                // Per-user transaction: a failed send or the cap rolls back the log row so a later run retries.
                 try {
                     const outcome = await withTransaction(deps.pool, async (client) => {
                         const fresh = await recordOnce(client, { userId, type: "reminder_digest", dedupKey: `reminder-digest:${local.date}` });

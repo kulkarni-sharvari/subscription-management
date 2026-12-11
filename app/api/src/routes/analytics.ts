@@ -6,8 +6,7 @@ import type { RateLimiters } from "../middleware/rateLimit.js";
 import type { AnalyticsRepository } from "../repositories/analyticsRepository.js";
 import { parse } from "../validation.js";
 
-// SEC-038: a range of at most 5 years, so one request cannot ask the database to aggregate an
-// unbounded history. 5 years of days, plus the leap days in them.
+// SEC-038: at most 5 years (plus leap days), so one request cannot aggregate an unbounded history.
 export const MAX_RANGE_DAYS = 5 * 365 + 2;
 
 const date = (label: string) =>

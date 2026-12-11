@@ -25,8 +25,7 @@ const EMPTY_TEXT: Record<SubscriptionStatus, string> = {
   inactive: 'No inactive subscriptions. Cancelled subscriptions are kept here.',
 }
 
-// The date line of a row. An inactive one never says "renews": it says until when it was paid
-// (or, if its last renewal was never paid, when that was due).
+// Inactive rows never say "renews": they show paid-until, or the due date if never paid.
 function dateLine(sub: Subscription): string {
   const date = sub.currentCycle?.dueDate ?? '—'
   if (sub.status === 'active-unknown') return `Renewal missed ${date}`
@@ -42,11 +41,10 @@ type ListState =
   | { kind: 'error'; status: SubscriptionStatus; message: string }
   | { kind: 'ready'; status: SubscriptionStatus; items: Subscription[]; nextCursor: string | null }
 
-// The signed-in home: the user's subscriptions in three views (Story 3). The API sorts them and
-// returns them a page at a time.
+// Subscriptions by status, sorted and paged by the API (Story 3).
 export default function Home() {
   const [params] = useSearchParams()
-  // The address bar is user-editable input: only the three known values are accepted.
+  // The URL is user input: accept only the known statuses.
   const requested = params.get('status')
   const status = STATUSES.find((s) => s === requested) ?? 'active'
 
@@ -55,7 +53,7 @@ export default function Home() {
   const [loadingMore, setLoadingMore] = useState(false)
   const [moreError, setMoreError] = useState<string | null>(null)
 
-  // The add form sends the name of what it just saved; show it once as text.
+  // Name from the add form, shown once as text.
   const location = useLocation()
   const added = (location.state as { added?: unknown } | null)?.added
   const addedName = typeof added === 'string' ? added : null
@@ -74,7 +72,7 @@ export default function Home() {
     }
   }, [status, attempt])
 
-  // What was loaded for another tab is not shown while this tab loads.
+  // Hide another tab's results while this one loads.
   const current: ListState = state.status === status ? state : { kind: 'loading', status }
 
   function retry() {
@@ -88,7 +86,7 @@ export default function Home() {
     setMoreError(null)
     try {
       const page = await listSubscriptions(status, current.nextCursor)
-      // Ignore the answer if the user has moved to another tab in the meantime.
+      // User switched tabs meanwhile: drop the stale answer.
       setState((prev) =>
         prev.kind === 'ready' && prev.status === status
           ? { ...prev, items: [...prev.items, ...page.items], nextCursor: page.nextCursor }
@@ -168,7 +166,7 @@ export default function Home() {
             {current.items.map((sub) => (
               <li key={sub.id} className={sub.status === 'active-unknown' ? 'sub-row sub-row-attention' : 'sub-row'}>
                 <div>
-                  {/* React shows text as text, so a name such as <img onerror=…> stays inert (SEC-036). */}
+                  {/* Rendered as text, so markup in a name stays inert (SEC-036). */}
                   <Link to={`/subscriptions/${sub.id}`} className="link">
                     {sub.name}
                   </Link>

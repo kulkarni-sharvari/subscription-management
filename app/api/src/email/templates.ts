@@ -1,8 +1,7 @@
 import type { SpendingReport } from "../repositories/analyticsRepository.js";
 import type { SubscriptionDetail } from "../repositories/subscriptionRepository.js";
 
-// Makes text safe to place inside HTML. Every value that came from a user goes through this
-// before it enters an email body (SEC-047): a name like <img onerror=...> must arrive as text.
+// Every user value goes through this before entering an email body (SEC-047).
 export function escapeHtml(value: string): string {
     return value
         .replaceAll("&", "&amp;")
@@ -14,8 +13,7 @@ export function escapeHtml(value: string): string {
 
 const PERIOD_LABEL = { monthly: "Monthly", "6_months": "Every 6 months", annually: "Annually" } as const;
 const METHOD_LABEL = { credit_card: "Credit card", debit_card: "Debit card", apple_pay: "Apple Pay" } as const;
-// "Chase Visa (Credit card)", or just the type when there is no nickname (Story 12). The result is
-// escaped where it is placed, like every other value.
+// "Chase Visa (Credit card)", or just the type (Story 12); escaped where it is placed.
 const methodLabel = (type: keyof typeof METHOD_LABEL, nickname?: string | null) => (nickname ? `${nickname} (${METHOD_LABEL[type]})` : METHOD_LABEL[type]);
 
 export interface EmailContent {
@@ -26,7 +24,6 @@ export interface EmailContent {
 
 export const MAX_LISTED = 20;
 
-// The rows describing one subscription.
 function detailRows(sub: SubscriptionDetail): Array<[string, string]> {
     const period = sub.billingPeriod ? PERIOD_LABEL[sub.billingPeriod] : "One-time purchase";
     const rows: Array<[string, string]> = [
@@ -48,8 +45,7 @@ const htmlTable = (rows: Array<[string, string]>) =>
     rows.map(([label, value]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value)}</td></tr>`).join("") +
     `</table>`;
 
-// The "subscription added" email (FR-013): one email per user action, however many subscriptions
-// that action created. A manual add sends one subscription; an import sends many in one message.
+// "Subscription added" (FR-013): one email per user action, however many subscriptions it created.
 export function subscriptionsAddedEmail(subs: SubscriptionDetail[]): EmailContent {
     if (subs.length === 0) throw new Error("no subscriptions to describe");
     const listed = subs.slice(0, MAX_LISTED);
@@ -85,8 +81,7 @@ const inDays = (days: number) => (days === 1 ? "tomorrow" : `in ${days} days`);
 const daysAgo = (days: number) => (days === 1 ? "1 day ago" : `${days} days ago`);
 const count = (n: number, one: string, many: string) => (n === 1 ? `1 ${one}` : `${n} ${many}`);
 
-// One subscription in the "Needs action" section: its renewal date passed with no renewal or
-// cancellation recorded, so it is active-unknown (Story 5).
+// A "Needs action" item: renewal date passed with nothing recorded (Story 5).
 export interface OverdueItem {
     name: string;
     cost: number;
@@ -98,9 +93,7 @@ export interface OverdueItem {
     renewalLink: string | null;
 }
 
-// The daily digest (Stories 4 and 5, FR-050, BR-008, FR-053): one email per user per day with up
-// to two sections, "Needs action" (renewal date passed, nothing recorded) and "Renews soon" (the
-// next 1 to 5 days). Same rules as above: one recipient, every value escaped, a listing cap.
+// Daily digest (Stories 4 and 5, FR-050, BR-008, FR-053): "Needs action" and "Renews soon" in one email.
 export function renewalDigestEmail(items: DigestItem[], overdue: OverdueItem[] = []): EmailContent {
     if (items.length === 0 && overdue.length === 0) throw new Error("no subscriptions to describe");
     // The cap covers both sections together; "Needs action" comes first.
@@ -167,8 +160,7 @@ export function renewalDigestEmail(items: DigestItem[], overdue: OverdueItem[] =
     return { subject, html, text };
 }
 
-// The status-change email for "I renewed" (Story 6, FR-034): sent once per action, and only when
-// the status changed (active-unknown -> active).
+// "I renewed" email (Story 6, FR-034): only when the status changed (active-unknown -> active).
 export function subscriptionRenewedEmail(sub: SubscriptionDetail, payments: number): EmailContent {
     const subject = `Renewal recorded: ${sub.name}`;
     const intro =
@@ -241,10 +233,8 @@ export function accountDeletedEmail(): EmailContent {
     return { subject, html: lines.map((l) => `<p>${escapeHtml(l)}</p>`).join(""), text: lines.join("\n\n") };
 }
 
-// The monthly summary (Story 10, FR-052): last month's payments and today's monthly cost, from the
-// same figures as the Spending page. Only numbers, category names and subscription names: no
-// payment details. The unsubscribe link goes to a page with a button, never a GET that changes
-// anything (mail scanners open links). Every user value is escaped (SEC-047).
+// Monthly summary (Story 10, FR-052): same figures as the Spending page, no payment details.
+// Unsubscribe links to a page with a button, never a state-changing GET (mail scanners open links).
 export function monthlySummaryEmail(
     report: SpendingReport,
     monthName: string,

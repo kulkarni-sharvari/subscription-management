@@ -24,17 +24,14 @@ class CapReached extends Error {}
 
 const MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
-// The calendar month before the given date: its first and last day, and its name.
 export function previousMonth(date: string): { from: string; to: string; key: string; name: string } {
     const to = addDays(`${date.slice(0, 7)}-01`, -1);
     const key = to.slice(0, 7);
     return { from: `${key}-01`, to, key, name: `${MONTH_NAMES[Number(key.slice(5, 7)) - 1]} ${key.slice(0, 4)}` };
 }
 
-// The monthly summary (Story 10, FR-052). Called hourly like the digest: each opted-in user gets it
-// in the first run from 09:00 on the 1st of their month, about the month that just ended. The log
-// row "monthly:YYYY-MM" makes it once per user per month however often the job runs (FR-051).
-// Runs as job_runner.
+// Monthly summary (Story 10, FR-052), run hourly as job_runner: sent from 09:00 on the user's 1st,
+// once per user per month via the "monthly:YYYY-MM" log row (FR-051).
 export function createSendMonthlySummaryJob(deps: {
     pool: pg.Pool;
     notifications: Pick<NotificationService, "monthlySummary">;
@@ -51,8 +48,7 @@ export function createSendMonthlySummaryJob(deps: {
             const result: MonthlySummaryRunResult = { usersDue: 0, sent: 0, alreadySent: 0, nothingToReport: 0, capped: 0, failed: 0 };
             const moment = now();
             const utcToday = moment.toISOString().slice(0, 10);
-            // It is the 1st somewhere only while UTC's date is the last day of a month, the 1st or
-            // the 2nd (every zone is within a day of UTC). On every other day there is nothing to do.
+            // Every zone is within a day of UTC, so it is the 1st somewhere only on UTC's last day, 1st or 2nd.
             const day = Number(utcToday.slice(8, 10));
             if (day > 2 && !addDays(utcToday, 1).endsWith("-01")) return result;
 
@@ -63,10 +59,8 @@ export function createSendMonthlySummaryJob(deps: {
                 result.usersDue++;
                 const month = previousMonth(local.date);
 
-                // One transaction per user: record "sent for this month", then send. A failed send or
-                // the cap rolls the record back, so a later run that day tries again. If the commit
-                // fails after a send, the retry reuses the same idempotency key and the provider does
-                // not deliver it again. One user's failure never stops the others.
+                // Per-user transaction: a failed send or the cap rolls back the log row so a later run
+                // retries; the retry reuses the idempotency key, so the provider never delivers twice.
                 try {
                     const outcome = await withTransaction(deps.pool, async (client) => {
                         const fresh = await recordOnce(client, { userId: recipient.userId, type: "monthly_summary", dedupKey: `monthly:${month.key}` });

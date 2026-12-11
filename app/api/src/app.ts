@@ -69,17 +69,15 @@ export function createApp({
     emailLinkSecret,
 }: AppDeps) {
     const app = express();
-    // Rate limits are counted per client address. Behind a reverse proxy every request seems to come
-    // from the proxy unless Express is told how many hops to skip; too high a number would let a
-    // client choose its own address with a forged header, so it is set exactly, from configuration.
+    // Rate limits key on the client address: the exact proxy hop count, since too high a number
+    // would let a client forge its address with a header.
     app.set("trust proxy", trustProxyHops);
 
-    // should be disabled because it facilitates information disclosure, allowing attackers to easily identify the specific framework (e.g., Express, PHP, ASP.NET) and often the version of your server software.  This disclosure significantly reduces the effort required for reconnaissance and fingerprinting
+    // Hides the framework and version from fingerprinting.
     app.disable("x-powered-by");
     // Security response headers (nosniff, frame protections, HSTS, and so on).
     app.use(helmet());
-    // Browser calls are allowed from the React app's exact origin only (CORS_ORIGIN), never "*".
-    // credentials: the session cookie may be sent, which is only allowed with an exact origin.
+    // Only the React app's exact origin, never "*": required for the session cookie to be sent.
     app.use(cors({ origin: corsOrigin, credentials: true }));
     app.use(cookieParser());
     app.use(requestId);
@@ -97,9 +95,8 @@ export function createApp({
         next();
     });
 
-    // Everything under /api/v1 below `auth` requires a valid token, so a route added there cannot
-    // forget auth. Only /auth, which signs people in, is mounted above it. (/internal/jobs will use
-    // its own secret check and sit outside this router.)
+    // Routes mounted after `auth` require a valid token, so a new route cannot forget auth.
+    // Only /auth, which signs people in, sits above it.
     const api = express.Router();
     // CSRF check for every state-changing request, before anything else runs.
     api.use(requireSameOrigin(corsOrigin));
@@ -112,13 +109,13 @@ export function createApp({
     api.use("/subscriptions", createSubscriptionsRouter(subscriptionService, limiters));
     api.use("/analytics", createAnalyticsRouter(analytics, limiters));
     api.use("/account", createAccountRouter(accountService, sessionCookies, limiters));
-    // The job routes sit before the user router and outside it: no cookie, no CSRF check, only the secret.
+    // Outside the user router: no cookie or CSRF check, only the job secret.
     app.use("/api/v1/internal/jobs", createInternalJobsRouter({ ...internalJobs, limiters }));
-    // The unsubscribe link: also outside the user router (no session, no Origin), signed instead.
+    // Unsubscribe link: outside the user router (no session or Origin), authorised by its signature.
     app.use("/api/v1/email", createUnsubscribeRouter(profileService, limiters, emailLinkSecret));
     app.use("/api/v1", api);
 
-    // Anything that matched no route above becomes a 404 in the standard error envelope.
+    // Unmatched routes become a 404 in the standard error envelope.
     app.use((_req, _res, next) => next(new NotFoundError()));
     // Must be registered last: it is the only place an error becomes an HTTP response.
     app.use(errorHandler);

@@ -5,12 +5,11 @@ import { toFormError } from '../api/client'
 import { useAuth } from '../auth/auth-context'
 import { FormField } from './FormField'
 
-// How long the database host keeps backups, which may still hold the deleted data (SEC-069).
-// Set from the hosting plan: Supabase Pro keeps daily backups for 7 days. [verify for this project]
+// Backup retention, during which deleted data may persist (SEC-069). Supabase Pro: 7 days.
+// [verify for this project]
 export const BACKUP_RETENTION = '7 days'
 
-// Story 18: delete the account. Three steps: read what happens, get a code by email, then enter
-// the code and type DELETE. The API checks everything again; this only guides the user.
+// Guides account deletion: emailed code, then type DELETE; the API re-checks all (Story 18).
 export function DeleteAccountSection() {
   const { user, accountDeleted } = useAuth()
   const navigate = useNavigate()
@@ -43,7 +42,7 @@ export function DeleteAccountSection() {
     setError(null)
     try {
       await deleteAccount(code)
-      // Leave the signed-in pages first, then end the session here.
+      // Leave the signed-in pages before ending the session.
       navigate('/account-deleted', { replace: true })
       accountDeleted()
     } catch (err) {

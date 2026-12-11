@@ -1,10 +1,8 @@
-// A user's time zone decides which calendar day it is for them, and when their morning is.
-// Zones are IANA names (America/New_York, Asia/Kolkata), the form browsers report.
+// Time zones are IANA names (America/New_York), as browsers report them.
 
 const ZONE_NAME = /^[A-Za-z][A-Za-z0-9_+-]*(\/[A-Za-z0-9_+-]+){0,2}$/;
 
-// True only for a zone the runtime knows. The name is checked for shape first, so a value such as
-// "../etc" or a long string never reaches the Intl API.
+// True only for a zone the runtime knows; shape is checked first so junk never reaches Intl.
 export function isValidTimeZone(value: string): boolean {
     if (value.length > 64 || !ZONE_NAME.test(value)) return false;
     try {
@@ -15,7 +13,7 @@ export function isValidTimeZone(value: string): boolean {
     }
 }
 
-// The calendar date (YYYY-MM-DD) and hour (0-23) at `moment` in the given zone.
+// Local date (YYYY-MM-DD) and hour (0-23) at `moment` in the zone.
 export function localDateAndHour(moment: Date, timeZone: string): { date: string; hour: number } {
     const parts = new Intl.DateTimeFormat("en-CA", {
         timeZone,

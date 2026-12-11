@@ -7,8 +7,7 @@ import { decodeCursor, type NewSubscription, type SubscriptionEdit } from "../re
 import type { SubscriptionService } from "../services/subscriptionService.js";
 import { parse } from "../validation.js";
 
-// Free text a user types: trimmed, length-limited, and free of control characters (line breaks
-// and the like), which would let a value forge log lines or email headers.
+// User free text: no control characters, which could forge log lines or email headers.
 const text = (label: string, max: number) =>
     z
         .string(`Enter the ${label}`)
@@ -17,8 +16,7 @@ const text = (label: string, max: number) =>
         .max(max, `The ${label} must be at most ${max} characters`)
         .regex(/^[^\p{Cc}]*$/u, `The ${label} contains characters that are not allowed`);
 
-// A link must start with http:// or https:// and parse as a URL (SEC-035). javascript:, data: and
-// vbscript: addresses fail both checks. An empty field means "no link".
+// http(s) URLs only (SEC-035), so javascript:, data: and vbscript: fail; empty means no link.
 const link = (label: string) =>
     z
         .string()
@@ -47,7 +45,7 @@ const startDate = z
     // A sanity range, so absurd years cannot reach date arithmetic or the database.
     .refine((value) => value >= "2000-01-01" && value <= "2100-12-31", "The start date must be between 2000 and 2100");
 
-// Cost is a money amount: positive, at most two decimals, and within what NUMERIC(10,2) can hold.
+// Positive, at most two decimals, and within NUMERIC(10,2).
 const cost = z
     .number("Enter the cost")
     .positive("The cost must be greater than 0")
@@ -78,8 +76,8 @@ const createBody = z
         }
     });
 
-// "I renewed" (Story 6). Strict: no status, dates of cycles or user id can be sent; the API works
-// out the cycles itself. `missed` answers "what happened?" when more than one renewal date passed.
+// "I renewed" (Story 6). Strict: the API works out the cycles; `missed` says what happened when
+// more than one renewal date passed.
 const renewBody = z
     .strictObject({
         cost: cost.optional(),
@@ -93,9 +91,8 @@ const renewBody = z
         if (body.missed !== "restarted" && body.restartDate) ctx.addIssue({ code: "custom", path: ["restartDate"], message: "A restart date goes only with \"restarted\"" });
     });
 
-// Story 11 "Reactivate" (FR-039, BR-013). Strict: the start date to restart (absent to resume a
-// subscription still paid up; the rules check which applies); cost, period and payment method
-// only if they changed. Everything else is reused from the record and cannot be sent.
+// Story 11 "Reactivate" (FR-039, BR-013): startDate to restart (absent to resume a still-paid one),
+// and cost, period or payment method only if changed. Strict: nothing else can be sent.
 const reactivateBody = z.strictObject({
     startDate: startDate.optional(),
     cost: cost.optional(),
@@ -103,9 +100,8 @@ const reactivateBody = z.strictObject({
     paymentMethodId: z.uuid("Choose a payment method").optional(),
 });
 
-// Story 8 edit: the editable fields only (FR-030), each optional, with the same rules as create.
-// strictObject: status, start date, due date, type or anything else is a 400 (SEC-030). An empty
-// link clears it. expectedUpdatedAt is the updatedAt the form loaded (optimistic concurrency).
+// Story 8 edit (FR-030): editable fields only, strict (SEC-030); an empty link clears it.
+// expectedUpdatedAt is the updatedAt the form loaded (optimistic concurrency).
 const editBody = z
     .strictObject({
         expectedUpdatedAt: z.iso.datetime({ offset: true, message: "expectedUpdatedAt must be the updatedAt you loaded" }),
@@ -125,7 +121,7 @@ const idempotencyKey = z.uuid("Send an Idempotency-Key header with a UUID");
 
 const DEFAULT_PAGE_SIZE = 20;
 
-//cursor is opaque and checked when it is decoded (a bad one is a 400).
+// cursor is opaque; a bad one is a 400 when decoded.
 const listQuery = z.strictObject({
     status: z.enum(["active", "active-unknown", "inactive"], "status must be active, active-unknown or inactive"),
     limit: z

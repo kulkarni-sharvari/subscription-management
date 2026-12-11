@@ -22,8 +22,7 @@ const registerBody = z.object({
         .max(72, "Password must be at most 72 characters"),
 });
 
-// Login only checks that something was sent: the password policy can change, and the
-// minimum must never become a way to learn about existing accounts.
+// Presence only: the password policy can change and must never reveal anything about existing accounts.
 const loginBody = z.object({
     email,
     password: z.string("Enter your password").min(1, "Enter your password").max(256),
@@ -33,8 +32,7 @@ const confirmBody = z.object({
     tokenHash: z.string("Invalid confirmation link").min(1, "Invalid confirmation link").max(512),
 });
 
-// /api/v1/auth/*: the only place the browser signs in. Public (no token needed), so the router
-// is mounted before the auth middleware. Tokens only ever travel in httpOnly cookies.
+// /api/v1/auth: public sign-in, mounted before the auth middleware; tokens travel only in httpOnly cookies.
 export function createAuthRouter(auth: AuthService, cookies: SessionCookies, limiters: RateLimiters) {
     const router = Router();
 

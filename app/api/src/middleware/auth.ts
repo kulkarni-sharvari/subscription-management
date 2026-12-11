@@ -28,8 +28,7 @@ export function createAuth({ cookies, verifyToken, profileExists }: AuthDeps): R
         const token = cookies.read(req, cookies.names.access);
         if (!token) throw new UnauthorizedError();
 
-        // However verification fails (expired, tampered, wrong audience, key fetch...), the client
-        // gets the same bare 401, so it never learns which check failed (SEC-021).
+        // Every verification failure gets the same bare 401, so the client never learns which check failed (SEC-021).
         const userId = await verifyToken(token).catch(() => {
             throw new UnauthorizedError();
         });
@@ -47,16 +46,15 @@ export function createTokenVerifier(
     supabaseUrl: string,
     keys?: JWTVerifyGetKey,
 ): (token: string) => Promise<string> {
-    // .origin drops any trailing slash, so the issuer string matches the token's exactly.
+    // .origin drops any trailing slash, so the issuer matches the token's exactly.
     const base = new URL(supabaseUrl).origin;
     const issuer = `${base}/auth/v1`;
-    // Built once at startup: jose fetches the public keys when first needed and caches them.
+    // jose fetches the public keys on first use and caches them.
     const keySet = keys ?? createRemoteJWKSet(new URL(`${issuer}/.well-known/jwks.json`));
 
     return async (token) => {
         const { payload } = await jwtVerify(token, keySet, {
-            // Pinned: the project signs with ECC P-256. The token's own header never picks the
-            // algorithm, which is what blocks `alg: none` and algorithm-confusion attacks.
+            // Pinned, so the token's header never picks the algorithm (blocks `alg: none` and algorithm confusion).
             algorithms: ["ES256"],
             issuer,
             audience: "authenticated",

@@ -3,11 +3,10 @@ import { Link } from 'react-router'
 import { api, toFormError } from '../api/client'
 import { AuthLayout } from '../components/AuthLayout'
 
-// The page the monthly summary's "Unsubscribe" link opens: /unsubscribe?u=<user id>&t=<signature>.
-// It works without signing in. Opening it changes nothing (mail scanners open links); only the
-// button does, by POSTing the signed link to the API, which checks the signature (Story 10).
+// Public; opening it changes nothing because mail scanners open links. Only the button POSTs
+// the signed link for the API to verify (Story 10).
 export default function Unsubscribe() {
-  // Read once; the address bar is cleaned so the signed link does not stay in the history.
+  // Read once, then cleared from the address bar so the signed link stays out of history.
   const [link] = useState(() => {
     const query = new URLSearchParams(window.location.search)
     const u = query.get('u')

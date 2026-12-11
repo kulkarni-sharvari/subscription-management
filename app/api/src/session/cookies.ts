@@ -11,7 +11,7 @@ export interface AuthSession {
 // The refresh cookie lives this long after its last use, so an unused session ends after 7 days.
 const REFRESH_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
-// The session lives in httpOnly cookies, so page JavaScript (and therefore XSS) can never read a token. Built once at startup. `secure` must be true in production (HTTPS only).
+// httpOnly cookies, so page JavaScript (and XSS) can never read a token; `secure` must be true in production.
 export function createSessionCookies(secure: boolean) {
     // The __Secure- prefix makes browsers refuse the cookie unless it was set over HTTPS.
     const prefix = secure ? "__Secure-" : "";
@@ -19,8 +19,7 @@ export function createSessionCookies(secure: boolean) {
 
     // SameSite=Strict: the browser never sends these cookies on a cross-site request (CSRF).
     const base: CookieOptions = { httpOnly: true, secure, sameSite: "strict" };
-    // The access cookie goes to every API call; the refresh cookie only to the auth endpoints,
-    // so the long-lived token is exposed to as few requests as possible.
+    // The refresh cookie goes only to the auth endpoints, so the long-lived token is exposed to as few requests as possible.
     const accessOptions: CookieOptions = { ...base, path: "/api" };
     const refreshOptions: CookieOptions = { ...base, path: "/api/v1/auth" };
 
@@ -41,7 +40,7 @@ export function createSessionCookies(secure: boolean) {
             res.clearCookie(names.access, accessOptions);
             res.clearCookie(names.refresh, refreshOptions);
         },
-        // Cookie values are only ever strings; anything else (cookie-parser can return objects) is "absent".
+        // Anything but a non-empty string (cookie-parser can return objects) counts as absent.
         read(req: Request, name: string): string | undefined {
             const value: unknown = req.cookies?.[name];
             return typeof value === "string" && value.length > 0 ? value : undefined;

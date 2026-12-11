@@ -50,7 +50,7 @@ function validate(v: Values): Errors {
   errors.renewalLink = checkLink('renewal link', v.renewalLink)
   errors.cancellationLink = checkLink('cancellation link', v.cancellationLink)
 
-  // Drop the keys with no problem, so "has any error" is simply "has any key".
+  // Drop empty keys so "has any error" means "has any key".
   return Object.fromEntries(Object.entries(errors).filter(([, message]) => message)) as Errors
 }
 
@@ -85,7 +85,7 @@ export default function AddSubscription() {
       .then((list) => {
         if (cancelled) return
         setMethods({ kind: 'ready', methods: list })
-        // With exactly one payment method there is nothing to choose.
+        // Only one method: preselect it.
         if (list.length === 1) setValues((v) => ({ ...v, paymentMethodId: list[0].id }))
       })
       .catch((err: unknown) => {
@@ -102,7 +102,7 @@ export default function AddSubscription() {
   }
 
   function chooseType(type: SubscriptionType) {
-    // A one-time purchase has no billing period and does not renew.
+    // One-time purchase: no billing period, no renewal.
     setValues((v) => ({ ...v, subscriptionType: type, autoRenews: type === 'recurring' }))
     setErrors((e) => ({ ...e, billingPeriod: undefined }))
   }
@@ -140,7 +140,7 @@ export default function AddSubscription() {
       navigate('/', { replace: true, state: { added: created.name } })
     } catch (err) {
       const { message, field } = toFormError(err)
-      // A problem the API ties to one field is shown beside it; anything else at the top.
+      // Field errors go beside the field; others at the top.
       if (field && field in values) setErrors({ [field]: message })
       else setFormError(message)
       setSubmitting(false)

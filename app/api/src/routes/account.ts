@@ -14,9 +14,8 @@ const deleteBody = z.strictObject({
 
 const ACTIONS: Record<string, string> = { "/deletion-code": "deletion_code", "/delete": "delete" };
 
-// The security log (SEC-064): one entry for every request to either endpoint, whatever the result,
-// including rate-limited ones (this runs before the limiters). Request id, user id, action and an
-// outcome named from the status code only. Never the email address, the code or the body.
+// Security log outcome (SEC-064), named from the status alone. The log runs before the limiters,
+// so rate-limited requests are logged too; never the email address, code or body.
 export function accountOutcome(action: string, status: number): string {
     if (status === 204) return action === "delete" ? "deleted" : "sent";
     if (status === 400) return "invalid_request";

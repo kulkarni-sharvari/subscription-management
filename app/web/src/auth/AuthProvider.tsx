@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react
 import { api, ApiError, setSessionEndedHandler } from '../api/client'
 import { AuthContext, type AuthState, type User } from './auth-context'
 
-// sync timezone stored in DB with current browser timezone
+// Keeps the stored time zone in step with the browser's.
 function syncTimeZone(stored: string) {
   const browserZone = Intl.DateTimeFormat().resolvedOptions().timeZone
   if (browserZone && browserZone !== stored) {
@@ -22,14 +22,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setStatus('authenticated')
       syncTimeZone(me.timeZone)
     } catch (err) {
-      // Only a 401 means "signed out"; any other failure (server down) is not an answer.
+      // Only a 401 means signed out; other failures (server down) prove nothing.
       if (!(err instanceof ApiError) || err.status !== 401) throw err
       setUser(null)
       setStatus('anonymous')
     }
   }, [])
 
-  // First load: is there already a valid session cookie (for example after a page refresh)?
+  // First load: check for an existing session (e.g. after a refresh).
   useEffect(() => {
     let cancelled = false
     api
@@ -41,7 +41,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         syncTimeZone(me.timeZone)
       })
       .catch(() => {
-        // 401 means signed out; if the API is unreachable the login screen is still the right place.
+        // Signed out or API unreachable: either way, show the login screen.
         if (!cancelled) setStatus('anonymous')
       })
     return () => {
@@ -49,7 +49,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, [])
 
-  // If the session dies while the app is open, send the user back to the login screen.
+  // Session died while open: back to login.
   useEffect(() => {
     setSessionEndedHandler(() => {
       setUser(null)
@@ -78,7 +78,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         try {
           await api.post('/auth/logout')
         } finally {
-          // Leave the signed-in screens even if the request failed; the server clears the cookies.
+          // Leave the signed-in screens even if the request failed.
           setUser(null)
           setStatus('anonymous')
         }
