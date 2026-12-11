@@ -1,5 +1,4 @@
-// Server bootstrap: load config, open the database pool, start listening.
-// Everything else lives in app.ts so it can be tested without opening a port.
+// Server bootstrap; the app lives in app.ts so it can be tested without opening a port.
 import { createApp } from "./app.js";
 import { createAnalyticsRepository } from "./repositories/analyticsRepository.js";
 import { loadEnv } from "./config/env.js";
@@ -30,8 +29,7 @@ import { EMAIL_DAILY_CAP } from "./services/notificationService.js";
 const env = loadEnv();
 // DATABASE_URL must be the app_user (least-privilege) connection, not the admin one.
 const pool = createPool(env.DATABASE_URL);
-// The scheduled jobs use their own role and a small pool of their own, so a job can never take
-// connections that user requests need.
+// Jobs get their own role and small pool, so they never take connections user requests need.
 const jobPool = createPool(env.JOB_DATABASE_URL, { max: 2 });
 const profiles = createProfileRepository(pool);
 const email = createEmailService({ apiKey: env.RESEND_API_KEY, from: env.EMAIL_FROM });
@@ -81,8 +79,7 @@ const server = app.listen(env.PORT, () => {
     console.log(`API listening on http://localhost:${env.PORT}`);
 });
 
-// Let in-flight requests finish and release database connections on shutdown.
-// server.close() stops accepting new connections and calls back once existing ones end.
+// On shutdown, let in-flight requests finish, then release database connections.
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
     process.on(signal, () => {
         server.close(() => {

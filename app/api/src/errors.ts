@@ -27,8 +27,7 @@ export class NotFoundError extends AppError {
     }
 }
 
-// The request is valid, but the resource's current state does not allow it (for example renewing
-// a cancelled subscription).
+// A valid request the resource's current state does not allow (e.g. renewing a cancelled subscription).
 export class ConflictError extends AppError {
     constructor(message: string) {
         super(409, "CONFLICT", message)
