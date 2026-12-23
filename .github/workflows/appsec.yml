@@ -1,0 +1,79 @@
+name: AppSec scan
+
+# SAST only. No app is run and no requests are sent, so this is safe on every PR.
+# Live testing (DAST) is deliberately NOT done here: it needs a running app and sends
+# attack traffic, which does not belong in shared CI. Run DAST by hand against staging.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  security-events: write   # upload findings to the Security tab
+  pull-requests: write      # post the summary on the PR
+
+jobs:
+  appsec:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0     # history, so a PR can be diffed against its base
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install the agent
+        # The agent lives in its own repo. Pin to a tag or commit SHA, not a branch, once you cut a release.
+        run: pip install "git+https://github.com/riddhinsanghvi/appsec-agent.git@v0.2.0"
+        # If instead the agent code is vendored inside THIS repo, use:
+        # run: pip install "git+https://github.com/riddhinsanghvi/appsec-agent.git@v0.2.0"/tools/appsec-agent
+
+      - name: Run SAST
+        id: scan
+        env:
+          # Optional. Set this repo secret to turn on AI triage and the skeptical verifier.
+          # Leave it unset and the scan is Semgrep only: free, deterministic, and no code leaves the repo.
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          set +e
+          DIFF=""
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            git fetch --no-tags --depth=50 origin "$GITHUB_BASE_REF"
+            DIFF="--diff origin/$GITHUB_BASE_REF"
+          fi
+          AI="--no-ai"
+          [ -n "$ANTHROPIC_API_KEY" ] && AI=""
+          python -m appsec_agent --repo . $DIFF $AI --fail-on high --out appsec-out
+          echo "code=$?" >> "$GITHUB_OUTPUT"
+
+      - name: Upload findings to the Security tab
+        if: always() && hashFiles('appsec-out/findings.sarif') != ''
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: appsec-out/findings.sarif
+          category: appsec-agent
+
+      - name: Put the report in the run summary
+        if: always() && hashFiles('appsec-out/report.md') != ''
+        run: cat appsec-out/report.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Comment on the PR (one sticky comment, replaced each run)
+        if: always() && github.event_name == 'pull_request' && hashFiles('appsec-out/report.md') != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+        run: |
+          { echo "<!-- appsec-agent -->"; echo "_AppSec scan_"; echo; head -c 60000 appsec-out/report.md; } > body.md
+          old=$(gh api "repos/$REPO/issues/$PR/comments" --jq '.[] | select(.body | startswith("<!-- appsec-agent -->")) | .id')
+          for id in $old; do gh api -X DELETE "repos/$REPO/issues/comments/$id" >/dev/null; done
+          gh pr comment "$PR" --body-file body.md
+
+      - name: Fail if a high or critical was confirmed
+        if: always()
+        run: exit ${{ steps.scan.outputs.code }}
